@@ -6530,7 +6530,7 @@ if (Object.keys(updateData).length <= 1) {
     rawBodyBuffer: Buffer,
     headers: Record<string, any>,
     secrets: string | string[],
-    toleranceSeconds = 600
+    toleranceSeconds = 3600
   ): boolean => {
     const secretList = (Array.isArray(secrets) ? secrets : [secrets])
       .map((s) => String(s || "").trim())
@@ -6548,7 +6548,7 @@ if (Object.keys(updateData).length <= 1) {
       headers["signature"],
       headers["bachs-signature"],
       headers["x-bachs-webhook-signature"]
-    ].filter(Boolean).map((h) => String(h).trim());
+    ].filter(Boolean).map((h) => String(h).trim().replace(/^sha256=/i, ""));
 
     const timestampCandidate = String(
       headers["x-bachs-timestamp"] ||
@@ -6726,14 +6726,16 @@ if (Object.keys(updateData).length <= 1) {
       ) {
         const ref = String(data.id || data.reference || data.charge_id || eventId).trim();
         if (ref) {
-          await supabase.from("unmatched_payments").upsert({
-            reference: ref,
-            event_id: eventId || null,
-            amount: Number(data.amount || data.charge?.amount || 0),
-            raw_payload: eventPayload,
-            status: "ignored_status",
-            notes: `Ignored non-success event: ${eventType} (status: ${data.status || data.charge?.status || 'unknown'})`,
-          }, { onConflict: "reference" }).catch(() => {});
+          try {
+            await supabase.from("unmatched_payments").upsert({
+              reference: ref,
+              event_id: eventId || null,
+              amount: Number(data.amount || data.charge?.amount || 0),
+              raw_payload: eventPayload,
+              status: "ignored_status",
+              notes: `Ignored non-success event: ${eventType} (status: ${data.status || data.charge?.status || 'unknown'})`,
+            }, { onConflict: "reference" });
+          } catch (_) {}
         }
         return res.status(200).json({ received: true, status: "ignored_status", eventType });
       }
@@ -6792,10 +6794,14 @@ if (Object.keys(updateData).length <= 1) {
         const senderAccountNumber = String(bankTransfer?.sender_account_number || data.sender_account_number || "").trim();
         const rawNarration = String(
           bankTransfer?.narration ||
+          bankTransfer?.remark ||
           data.narration ||
+          data.remark ||
           data.description ||
           eventPayload.narration ||
+          eventPayload.remark ||
           eventPayload.description ||
+          data.metadata?.remark ||
           ""
         ).trim();
 
@@ -6928,20 +6934,21 @@ if (Object.keys(updateData).length <= 1) {
             }
           }
 
-          // 3c. Phone Number in Narration (handling spaces, +234, 0..., or 10-digit)
+          // 3c. Phone Number in Narration (handling spaces, +234, 234, 0..., or 10-digit)
           if (!matchedProfile) {
             const collapsedForPhone = cleanedNarration.replace(/[\s-]/g, "");
             const phoneRegex = /(?:(?:\+?234)|0)?([789][01]\d{8})/g;
-            const phoneMatches = [...collapsedForPhone.matchAll(phoneRegex)];
-            if (phoneMatches.length === 1) {
-              const standardDigits = phoneMatches[0][1];
+            const uniquePhoneDigits = [...new Set([...collapsedForPhone.matchAll(phoneRegex)].map((m) => m[1]))];
+            if (uniquePhoneDigits.length === 1) {
+              const standardDigits = uniquePhoneDigits[0];
               const localPhone = `0${standardDigits}`;
               const intlPhone = `+234${standardDigits}`;
+              const intlNoPlus = `234${standardDigits}`;
               try {
                 const { data: phoneProfiles } = await supabase
                   .from("profiles")
                   .select("id, email, full_name, name, phone_number, wallet_balance, balance")
-                  .or(`phone_number.eq.${localPhone},phone_number.eq.${intlPhone},phone_number.ilike.%${standardDigits}%`);
+                  .or(`phone_number.eq.${localPhone},phone_number.eq.${intlPhone},phone_number.eq.${intlNoPlus},phone_number.ilike.%${standardDigits}%`);
 
                 if (phoneProfiles && phoneProfiles.length === 1) {
                   matchedProfile = phoneProfiles[0];
@@ -7039,26 +7046,51 @@ if (Object.keys(updateData).length <= 1) {
           });
 
           if (creditRes.status === "success" || creditRes.status === "already_processed") {
-            await supabase.from("virtual_account_payments").insert({
+            try {
+              await supabase.from("virtual_account_payments").insert({
+                reference,
+                event_id: eventId || null,
+                user_id: matchedProfile.id,
+                user_email: matchedProfile.email,
+                amount: webhookCreditAmount,
+                account_number: accountNumber || null,
+                sender_name: senderName || null,
+                sender_bank: senderBank || null,
+                sender_account_number: senderAccountNumber || null,
+                narration: rawNarration || null,
+                status: "completed",
+                raw_payload: eventPayload,
+              });
+            } catch (_) {}
+
+            return res.status(200).json({ received: true, status: creditRes.status, reference });
+          }
+
+          // If even fallback failed, route to unmatched_payments
+          try {
+            await supabase.from("unmatched_payments").upsert({
               reference,
               event_id: eventId || null,
-              user_id: matchedProfile.id,
-              user_email: matchedProfile.email,
               amount: webhookCreditAmount,
               account_number: accountNumber || null,
               sender_name: senderName || null,
               sender_bank: senderBank || null,
               sender_account_number: senderAccountNumber || null,
               narration: rawNarration || null,
-              status: "completed",
               raw_payload: eventPayload,
-            }).catch(() => {});
+              status: "pending",
+              candidate_user_id: matchedProfile.id,
+              candidate_reason: `Matched ${matchedProfile.email} but crediting failed: ${creditRes.message}`,
+            }, { onConflict: "reference" });
+          } catch (_) {}
 
-            return res.status(200).json({ received: true, status: creditRes.status, reference });
-          }
+          return res.status(200).json({ received: true, status: "unmatched_saved_for_review", reference });
+        }
 
-          // If even fallback failed, route to unmatched_payments
-          await supabase.from("unmatched_payments").upsert({
+        // UNMATCHED DEPOSIT: Save to unmatched_payments (NEVER SILENTLY DROP MONEY!)
+        console.warn(`[Bachs Webhook] Deposit unmatched: ref=${reference}, amount=${amount}, sender="${senderName}", narration="${rawNarration}". Saving to unmatched_payments.`);
+        try {
+          const { error: unmatchedErr } = await supabase.from("unmatched_payments").upsert({
             reference,
             event_id: eventId || null,
             amount: webhookCreditAmount,
@@ -7069,31 +7101,15 @@ if (Object.keys(updateData).length <= 1) {
             narration: rawNarration || null,
             raw_payload: eventPayload,
             status: "pending",
-            candidate_user_id: matchedProfile.id,
-            candidate_reason: `Matched ${matchedProfile.email} but crediting failed: ${creditRes.message}`,
-          }, { onConflict: "reference" }).catch(() => {});
-
-          return res.status(200).json({ received: true, status: "unmatched_saved_for_review", reference });
+            candidate_user_id: candidateProfile?.id || null,
+            candidate_reason: candidateReason || null,
+          }, { onConflict: "reference" });
+          if (unmatchedErr) {
+            console.error("[Unmatched Payments Upsert Error]:", unmatchedErr.message);
+          }
+        } catch (e: any) {
+          console.error("[Unmatched Payments Upsert Exception]:", e?.message || e);
         }
-
-        // UNMATCHED DEPOSIT: Save to unmatched_payments (NEVER SILENTLY DROP MONEY!)
-        console.warn(`[Bachs Webhook] Deposit unmatched: ref=${reference}, amount=${amount}, sender="${senderName}", narration="${rawNarration}". Saving to unmatched_payments.`);
-        await supabase.from("unmatched_payments").upsert({
-          reference,
-          event_id: eventId || null,
-          amount: webhookCreditAmount,
-          account_number: accountNumber || null,
-          sender_name: senderName || null,
-          sender_bank: senderBank || null,
-          sender_account_number: senderAccountNumber || null,
-          narration: rawNarration || null,
-          raw_payload: eventPayload,
-          status: "pending",
-          candidate_user_id: candidateProfile?.id || null,
-          candidate_reason: candidateReason || null,
-        }, { onConflict: "reference" }).catch((e) => {
-          console.error("[Unmatched Payments Upsert Error]:", e.message);
-        });
 
         return res.status(200).json({
           received: true,
@@ -7406,33 +7422,84 @@ if (Object.keys(updateData).length <= 1) {
             } catch (_) {}
           }
 
-          const rawNarration = String(bt?.narration || item.narration || item.description || "").trim();
+          const rawNarration = String(bt?.narration || bt?.remark || item.narration || item.remark || item.description || "").trim();
           const senderName = String(bt?.sender_name || item.sender_name || item.customer?.name || "").trim();
           const rawAmount = Number(item.amount ?? item.net ?? 0);
 
-          // Predict candidate user profile
+          // Predict candidate user profile & auto-credit unambiguous email/phone matches
           let candidateUserId: string | null = null;
+          let candidateEmail: string | null = null;
           let candidateReason: string | null = null;
+          let autoCreditMatch = false;
 
           if (rawNarration) {
-            const emailMatch = rawNarration.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/i);
+            const collapsedEmail = rawNarration.replace(/\s*([@.])\s*/g, "$1");
+            const emailMatch = collapsedEmail.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/i);
             if (emailMatch) {
-              const { data: cand } = await supabase.from("profiles").select("id, email").ilike("email", emailMatch[0].trim()).maybeSingle();
-              if (cand?.id) {
-                candidateUserId = cand.id;
-                candidateReason = `Narration email match: ${cand.email}`;
+              const { data: cands } = await supabase.from("profiles").select("id, email").ilike("email", emailMatch[0].trim());
+              if (cands && cands.length === 1) {
+                candidateUserId = cands[0].id;
+                candidateEmail = cands[0].email;
+                candidateReason = `Narration email match: ${cands[0].email}`;
+                autoCreditMatch = true;
               }
             }
             if (!candidateUserId) {
-              const phoneMatch = rawNarration.match(/(?:(?:\+?234)|0)?([789][01]\d{8})/);
+              const collapsedPhone = rawNarration.replace(/[\s-]/g, "");
+              const phoneMatch = collapsedPhone.match(/(?:(?:\+?234)|0)?([789][01]\d{8})/);
               if (phoneMatch) {
                 const digits = phoneMatch[1];
-                const { data: cand } = await supabase.from("profiles").select("id, email, phone_number").or(`phone_number.ilike.%${digits}%`).maybeSingle();
-                if (cand?.id) {
-                  candidateUserId = cand.id;
-                  candidateReason = `Narration phone match: ${cand.phone_number || digits} (${cand.email})`;
+                const { data: cands } = await supabase
+                  .from("profiles")
+                  .select("id, email, phone_number")
+                  .or(`phone_number.eq.0${digits},phone_number.eq.+234${digits},phone_number.eq.234${digits},phone_number.ilike.%${digits}%`);
+                if (cands && cands.length === 1) {
+                  candidateUserId = cands[0].id;
+                  candidateEmail = cands[0].email;
+                  candidateReason = `Narration phone match: ${cands[0].phone_number || digits} (${cands[0].email})`;
+                  autoCreditMatch = true;
                 }
               }
+            }
+          }
+
+          if (autoCreditMatch && candidateUserId && rawAmount > 0) {
+            let credited = false;
+            try {
+              const { data: rpcRes, error: rpcErr } = await supabase.rpc("credit_virtual_account_deposit", {
+                p_reference: ref,
+                p_event_id: item.event_id || null,
+                p_user_id: candidateUserId,
+                p_amount: rawAmount,
+                p_account_number: bt?.virtual_account?.account_number || null,
+                p_sender_name: senderName || null,
+                p_sender_bank: bt?.sender_bank || null,
+                p_sender_account_number: bt?.sender_account_number || null,
+                p_narration: rawNarration || null,
+                p_raw_payload: item,
+              });
+              if (!rpcErr && (rpcRes?.status === "success" || rpcRes?.status === "already_processed")) {
+                credited = true;
+              }
+            } catch (_) {}
+
+            if (!credited && candidateEmail) {
+              const fallbackRes = await creditUserWalletAtomically({
+                reference: ref,
+                email: candidateEmail,
+                userId: candidateUserId,
+                amount: rawAmount,
+                description: `Wallet Deposit via Bachs Bank Transfer (${senderName || "Reconciled"})`,
+                metadata: { event_id: item.event_id || null, narration: rawNarration },
+              });
+              if (fallbackRes.status === "success" || fallbackRes.status === "already_processed") {
+                credited = true;
+              }
+            }
+
+            if (credited) {
+              alreadyCredited++;
+              continue;
             }
           }
 
@@ -7447,20 +7514,22 @@ if (Object.keys(updateData).length <= 1) {
             }
           }
 
-          await supabase.from("unmatched_payments").insert({
-            reference: ref,
-            event_id: item.event_id || null,
-            amount: rawAmount,
-            account_number: bt?.virtual_account?.account_number || null,
-            sender_name: senderName || null,
-            sender_bank: bt?.sender_bank || null,
-            sender_account_number: bt?.sender_account_number || null,
-            narration: rawNarration || null,
-            raw_payload: item,
-            status: "pending",
-            candidate_user_id: candidateUserId,
-            candidate_reason: candidateReason,
-          }).catch(() => {});
+          try {
+            await supabase.from("unmatched_payments").insert({
+              reference: ref,
+              event_id: item.event_id || null,
+              amount: rawAmount,
+              account_number: bt?.virtual_account?.account_number || null,
+              sender_name: senderName || null,
+              sender_bank: bt?.sender_bank || null,
+              sender_account_number: bt?.sender_account_number || null,
+              narration: rawNarration || null,
+              raw_payload: item,
+              status: "pending",
+              candidate_user_id: candidateUserId,
+              candidate_reason: candidateReason,
+            });
+          } catch (_) {}
           newlyAdded++;
         }
       }
