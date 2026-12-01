@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOROYA DATA — Brand Promo Flyer &amp; Banner Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <style>
+    :root {
+      --forest-950: #0B190D;
+      --forest-900: #132613;
+      --forest-800: #1C391E;
+      --emerald-600: #3B7A3B;
+      --lime-400: #B5D430;
+      --cream-100: #F4F4F0;
+      --cream-200: #E7E7E0;
+      --mtn: #FFCC00;
+      --airtel: #ED1C24;
+      --glo: #00A859;
+      --nine: #8CC63F;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #0F1410;
+      color: #F4F4F0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      background: #132613;
+      border-bottom: 1px solid rgba(181, 212, 48, 0.22);
+      padding: 16px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .topbar h1 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .topbar .badge {
+      background: var(--lime-400);
+      color: var(--forest-900);
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      flex: 1;
+    }
+
+    @media (max-width: 1024px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    /* Sidebar Editor */
+    .sidebar {
+      background: #141C15;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 22px;
+      overflow-y: auto;
+      max-height: calc(100vh - 65px);
+      position: sticky;
+      top: 65px;
+    }
+
+    .sidebar h2 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--lime-400);
+      margin-bottom: 14px;
+    }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #A8B8AA;
+      margin-bottom: 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .field input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      padding: 9px 11px;
+      color: #fff;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--lime-400); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .divider {
+      height: 1px;
+      background: rgba(255, 255, 255, 0.08);
+      margin: 18px 0;
+    }
+
+    /* Preview Canvas Area */
+    .gallery {
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 48px;
+      align-items: center;
+      overflow-x: auto;
+    }
+
+    .artboard-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      align-items: flex-start;
+      max-width: 100%;
+    }
+
+    .artboard-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: 16px;
+    }
+
+    .artboard-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .artboard-sub {
+      font-size: 12px;
+      color: #8FB88F;
+    }
+
+    .btn-download {
+      background: var(--lime-400);
+      color: var(--forest-900);
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.15s, opacity 0.15s;
+    }
+    .btn-download:hover { transform: translateY(-1px); opacity: 0.95; }
+    .btn-download:active { transform: translateY(0); }
+
+    .preview-frame {
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transform-origin: top left;
+    }
+
+    /* ============================================================
+       ARTBOARD 1: SQUARE PROMO FLYER (1080 x 1080 scaled to 640px)
+       ============================================================ */
+    .flyer-square {
+      width: 1080px;
+      height: 1080px;
+      background: var(--cream-100);
+      color: var(--forest-950);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 56px 60px;
+      overflow: hidden;
+    }
+
+    /* Subtle architectural grid lines — human Swiss design touch */
+    .flyer-square::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(19, 38, 19, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(19, 38, 19, 0.045) 1px, transparent 1px);
+      background-size: 90px 90px;
+      pointer-events: none;
+    }
+
+    .sq-top {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand-mark {
+      width: 58px;
+      height: 58px;
+      border-radius: 16px;
+      background: var(--forest-900);
+      color: var(--lime-400);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 30px;
+      letter-spacing: -0.04em;
+    }
+
+    .brand-name {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: var(--forest-900);
+      line-height: 1;
+    }
+
+    .brand-tag {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--emerald-600);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-top: 5px;
+    }
+
+    .pill-247 {
+      background: var(--forest-900);
+      color: var(--lime-400);
+      padding: 12px 22px;
+      border-radius: 999px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--lime-400);
+    }
+
+    .sq-hero {
+      position: relative;
+      z-index: 2;
+      margin-top: 12px;
+    }
+
+    .sq-hero h2 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 76px;
+      font-weight: 800;
+      line-height: 0.96;
+      letter-spacing: -0.04em;
+      color: var(--forest-950);
+    }
+
+    .sq-hero h2 span {
+      background: var(--lime-400);
+      color: var(--forest-950);
+      padding: 0 14px 4px;
+      display: inline-block;
+      border-radius: 10px;
+    }
+
+    .sq-hero p {
+      margin-top: 18px;
+      font-size: 22px;
+      font-weight: 500;
+      color: #38493A;
+      max-width: 780px;
+      line-height: 1.4;
+    }
+
+    .sq-matrix {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 24px;
+      margin-top: 10px;
+    }
+
+    .card-dark {
+      background: var(--forest-900);
+      color: #FFFFFF;
+      border-radius: 26px;
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 2px solid var(--forest-900);
+    }
+
+    .card-light {
+      background: #FFFFFF;
+      color: var(--forest-950);
+      border-radius: 26px;
+      padding: 32px;
+      border: 2px solid #D8DDD5;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .net-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+
+    .net-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 18px;
+      padding: 8px 16px;
+      border-radius: 12px;
+    }
+
+    .price-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .card-light .price-row {
+      border-bottom: 1px solid #ECEEE9;
+    }
+    .price-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .plan-vol {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 24px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hot-tag {
+      background: var(--lime-400);
+      color: var(--forest-950);
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .plan-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--lime-400);
+    }
+    .card-light .plan-val { color: var(--forest-900); }
+
+    .plan-meta {
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0.65;
+    }
+
+    .net-badge-sm {
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+
+    .sq-services {
+      position: relative;
+      z-index: 2;
+      background: #FFFFFF;
+      border: 2px solid #D8DDD5;
+      border-radius: 18px;
+      padding: 18px 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--forest-900);
+    }
+
+    .sq-footer {
+      position: relative;
+      z-index: 2;
+      background: var(--forest-950);
+      color: #FFFFFF;
+      border-radius: 22px;
+      padding: 24px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .cta-url {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 28px;
+      font-weight: 800;
+      color: var(--lime-400);
+      letter-spacing: -0.02em;
+    }
+
+    .cta-sub {
+      font-size: 14px;
+      color: #A8B8AA;
+      margin-top: 3px;
+      font-weight: 500;
+    }
+
+    .cta-phone-box {
+      text-align: right;
+    }
+
+    .cta-phone-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--lime-400);
+      font-weight: 700;
+    }
+
+    .cta-phone {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 24px;
+      font-weight: 700;
+      color: #FFFFFF;
+      margin-top: 3px;
+    }
+
+    /* ============================================================
+       ARTBOARD 2: WHATSAPP STATUS (1080 x 1920)
+       ============================================================ */
+    .flyer-status {
+      width: 1080px;
+      height: 1920px;
+      background: var(--forest-950);
+      color: #FFFFFF;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 84px 68px;
+      overflow: hidden;
+    }
+
+    .flyer-status::before {
+      content: '';
+      position: absolute;
+      top: -180px;
+      right: -180px;
+      width: 680px;
+      height: 680px;
+      border-radius: 50%;
+      border: 90px solid rgba(181, 212, 48, 0.07);
+      pointer-events: none;
+    }
+
+    .st-headline {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 92px;
+      font-weight: 800;
+      line-height: 0.98;
+      letter-spacing: -0.04em;
+      margin-top: 36px;
+    }
+    .st-headline span { color: var(--lime-400); }
+
+    .st-spotlight {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-top: 40px;
+    }
+
+    .spot-box {
+      background: var(--lime-400);
+      color: var(--forest-950);
+      border-radius: 28px;
+      padding: 36px;
+    }
+
+    .spot-box.alt {
+      background: #1B341E;
+      color: #FFFFFF;
+      border: 2px solid rgba(181, 212, 48, 0.4);
+    }
+
+    .spot-net {
+      font-size: 16px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      opacity: 0.8;
+    }
+
+    .spot-gb {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 64px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      margin: 10px 0 6px;
+      line-height: 1;
+    }
+
+    .spot-price {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 46px;
+      font-weight: 700;
+    }
+    .spot-box.alt .spot-price { color: var(--lime-400); }
+
+    .st-list-card {
+      background: #142716;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 30px;
+      padding: 40px;
+    }
+
+    .st-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 26px;
+    }
+    .st-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .st-trust {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    .trust-pill {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 18px;
+      padding: 22px;
+      text-align: center;
+      font-size: 18px;
+      font-weight: 700;
+      color: #D7E5D8;
+    }
+
+    .st-cta {
+      background: var(--cream-100);
+      color: var(--forest-950);
+      border-radius: 30px;
+      padding: 40px 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ============================================================
+       ARTBOARD 3: WIDE BUSINESS BANNER (1200 x 630)
+       ============================================================ */
+    .flyer-banner {
+      width: 1200px;
+      height: 630px;
+      background: var(--forest-900);
+      color: #FFFFFF;
+      position: relative;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      padding: 50px 56px;
+      gap: 40px;
+      overflow: hidden;
+    }
+
+    .flyer-banner::after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 8px;
+      background: var(--lime-400);
+    }
+
+    .bn-left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      z-index: 2;
+    }
+
+    .bn-right {
+      background: var(--cream-100);
+      color: var(--forest-950);
+      border-radius: 24px;
+      padding: 30px 32px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      z-index: 2;
+    }
+
+    .bn-right .price-row {
+      border-bottom: 1px solid #DDE2DA;
+      padding: 12px 0;
+    }
+    .bn-right .price-row:last-child { border-bottom: none; }
+    .bn-right .plan-val { color: var(--forest-900); }
+
+    /* Responsive preview scaling */
+    .scale-sq { zoom: 0.56; }
+    .scale-st { zoom: 0.42; }
+    .scale-bn { zoom: 0.62; }
+
+    @media (max-width: 768px) {
+      .scale-sq { zoom: 0.30; }
+      .scale-st { zoom: 0.27; }
+      .scale-bn { zoom: 0.28; }
+      .gallery { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>
+      <span style="width:30px;height:30px;border-radius:8px;background:#B5D430;color:#132613;display:inline-flex;align-items:center;justify-content:center;font-weight:800;">N</span>
+      NOROYA DATA — Promo Flyer &amp; Banner Studio
+    </h1>
+    <span class="badge">Print &amp; Social Ready • PNG Export</span>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <h2>Customize Details</h2>
+
+      <div class="field">
+        <label>Brand Name</label>
+        <input id="inpBrand" type="text" value="NOROYA DATA" />
+      </div>
+
+      <div class="field">
+        <label>Website URL</label>
+        <input id="inpUrl" type="text" value="noroya.vercel.app" />
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>WhatsApp 1</label>
+          <input id="inpPhone1" type="text" value="0814 388 9102" />
+        </div>
+        <div class="field">
+          <label>WhatsApp 2</label>
+          <input id="inpPhone2" type="text" value="0703 451 9634" />
+        </div>
+      </div>
+
+      <div class="divider"></div>
+      <h2>MTN Featured Prices</h2>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>MTN 1GB</label>
+          <input id="inpMtn1" type="text" value="₦400" />
+        </div>
+        <div class="field">
+          <label>MTN 2GB</label>
+          <input id="inpMtn2" type="text" value="₦800" />
+        </div>
+        <div class="field">
+          <label>MTN 3GB</label>
+          <input id="inpMtn3" type="text" value="₦1,200" />
+        </div>
+        <div class="field">
+          <label>MTN 5GB (Hot)</label>
+          <input id="inpMtn5" type="text" value="₦1,300" />
+        </div>
+      </div>
+      <div class="field">
+        <label>MTN 10GB</label>
+        <input id="inpMtn10" type="text" value="₦2,600" />
+      </div>
+
+      <div class="divider"></div>
+      <h2>Other Networks</h2>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>Glo 1GB</label>
+          <input id="inpGlo1" type="text" value="₦380" />
+        </div>
+        <div class="field">
+          <label>Glo 5GB</label>
+          <input id="inpGlo5" type="text" value="₦1,900" />
+        </div>
+        <div class="field">
+          <label>Airtel 1GB</label>
+          <input id="inpAirtel1" type="text" value="₦410" />
+        </div>
+        <div class="field">
+          <label>9mobile 1GB</label>
+          <input id="inpNine1" type="text" value="₦390" />
+        </div>
+      </div>
+
+      <p style="font-size:11px;color:#7D9480;line-height:1.5;margin-top:14px;">
+        Edit any price or contact above and all 3 designs update immediately. Click <strong>Download PNG</strong> on any artboard to save crisp, high-resolution images for WhatsApp, Instagram, and Facebook.
+      </p>
+    </aside>
+
+    <main class="gallery">
+      <!-- ARTBOARD 1: SQUARE -->
+      <section class="artboard-card">
+        <div class="artboard-header">
+          <div>
+            <div class="artboard-title">1. Instagram / WhatsApp Feed Flyer (1080 × 1080)</div>
+            <div class="artboard-sub">Best for WhatsApp broadcasts, Instagram posts, and Facebook feed</div>
+          </div>
+          <button class="btn-download" onclick="exportArtboard('artboard-square', 'noroya-data-feed-flyer.png')">
+            Download PNG (1080×1080)
+          </button>
+        </div>
+
+        <div class="preview-frame scale-sq">
+          <div id="artboard-square" class="flyer-square">
+            <div class="sq-top">
+              <div class="brand-lockup">
+                <div class="brand-mark">N</div>
+                <div>
+                  <div class="brand-name" data-bind="brand">NOROYA DATA</div>
+                  <div class="brand-tag">Nigeria's Trusted VTU Hub</div>
+                </div>
+              </div>
+              <div class="pill-247"><span class="pill-dot"></span> 24/7 Instant Delivery</div>
+            </div>
+
+            <div class="sq-hero">
+              <h2>CHEAP DATA.<br /><span>ZERO DELAY.</span></h2>
+              <p>Fast, automated data bundles, airtime, cable TV, electricity tokens &amp; foreign OTP numbers — at unbeatable reseller prices.</p>
+            </div>
+
+            <div class="sq-matrix">
+              <!-- MTN Card -->
+              <div class="card-dark">
+                <div class="net-header">
+                  <div class="net-pill" style="background:var(--mtn);color:#000;">MTN DATA DEALS</div>
+                  <span style="font-size:13px;font-weight:700;color:#9BB89D;">30 Days Validity</span>
+                </div>
+                <div>
+                  <div class="price-row">
+                    <div class="plan-vol">1 GB <span class="plan-meta">SME / CG</span></div>
+                    <div class="plan-val" data-bind="mtn1">₦400</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol">2 GB <span class="plan-meta">SME / CG</span></div>
+                    <div class="plan-val" data-bind="mtn2">₦800</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol">3 GB <span class="plan-meta">SME / CG</span></div>
+                    <div class="plan-val" data-bind="mtn3">₦1,200</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol">5 GB <span class="hot-tag">Best Value</span></div>
+                    <div class="plan-val" data-bind="mtn5">₦1,300</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol">10 GB <span class="plan-meta">SME / CG</span></div>
+                    <div class="plan-val" data-bind="mtn10">₦2,600</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Other Networks Card -->
+              <div class="card-light">
+                <div class="net-header">
+                  <div class="net-pill" style="background:#EEF2EC;color:var(--forest-900);">ALL NETWORKS</div>
+                  <span style="font-size:13px;font-weight:700;color:#5D7060;">30 Days</span>
+                </div>
+                <div>
+                  <div class="price-row">
+                    <div class="plan-vol"><span class="net-badge-sm" style="background:var(--glo);color:#fff;">GLO</span> 1 GB</div>
+                    <div class="plan-val" data-bind="glo1">₦380</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol"><span class="net-badge-sm" style="background:var(--glo);color:#fff;">GLO</span> 5 GB</div>
+                    <div class="plan-val" data-bind="glo5">₦1,900</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol"><span class="net-badge-sm" style="background:var(--airtel);color:#fff;">AIRTEL</span> 1 GB</div>
+                    <div class="plan-val" data-bind="airtel1">₦410</div>
+                  </div>
+                  <div class="price-row">
+                    <div class="plan-vol"><span class="net-badge-sm" style="background:#006848;color:#8CC63F;">9MOBILE</span> 1 GB</div>
+                    <div class="plan-val" data-bind="nine1">₦390</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="sq-services">
+              <span>• Airtime VTU (2% Off)</span>
+              <span>• DStv / GOtv / StarTimes</span>
+              <span>• PHCN / IKEDC Tokens</span>
+              <span>• WAEC &amp; NECO Pins</span>
+              <span>• USA/UK OTP &amp; eSIM</span>
+            </div>
+
+            <div class="sq-footer">
+              <div>
+                <div class="cta-url" data-bind="url">noroya.vercel.app</div>
+                <div class="cta-sub">Fund wallet &amp; buy automatically 24/7 — Auto-refund guaranteed</div>
+              </div>
+              <div class="cta-phone-box">
+                <div class="cta-phone-label">WhatsApp Order / Support</div>
+                <div class="cta-phone"><span data-bind="phone1">0814 388 9102</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ARTBOARD 2: WHATSAPP STATUS -->
+      <section class="artboard-card">
+        <div class="artboard-header">
+          <div>
+            <div class="artboard-title">2. WhatsApp Status &amp; IG Story Flyer (1080 × 1920)</div>
+            <div class="artboard-sub">Full-screen vertical poster engineered for mobile status views</div>
+          </div>
+          <button class="btn-download" onclick="exportArtboard('artboard-status', 'noroya-data-whatsapp-status.png')">
+            Download PNG (1080×1920)
+          </button>
+        </div>
+
+        <div class="preview-frame scale-st">
+          <div id="artboard-status" class="flyer-status">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div style="display:flex;align-items:center;gap:16px;">
+                  <div style="width:64px;height:64px;border-radius:18px;background:var(--lime-400);color:var(--forest-950);display:flex;align-items:center;justify-content:center;font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:34px;">N</div>
+                  <div>
+                    <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:32px;font-weight:800;" data-bind="brand">NOROYA DATA</div>
+                    <div style="font-size:15px;color:#9BB89D;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;">Automated VTU &amp; Bills Portal</div>
+                  </div>
+                </div>
+                <div style="border:1.5px solid rgba(181,212,48,0.5);color:var(--lime-400);padding:10px 22px;border-radius:999px;font-weight:800;font-size:16px;">24/7 ONLINE</div>
+              </div>
+
+              <h2 class="st-headline">STOP PAYING<br />MORE FOR<br /><span>MOBILE DATA.</span></h2>
+
+              <div class="st-spotlight">
+                <div class="spot-box">
+                  <div class="spot-net">MTN DATA • 30 DAYS</div>
+                  <div class="spot-gb">1 GB</div>
+                  <div class="spot-price" data-bind="mtn1">₦400</div>
+                </div>
+                <div class="spot-box alt">
+                  <div class="spot-net" style="color:var(--lime-400);">MTN HOT DEAL • 30 DAYS</div>
+                  <div class="spot-gb">5 GB</div>
+                  <div class="spot-price" data-bind="mtn5">₦1,300</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="st-list-card">
+              <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:20px;font-weight:800;color:var(--lime-400);letter-spacing:0.06em;text-transform:uppercase;margin-bottom:14px;">More Unbeatable Rates</div>
+              <div class="st-row">
+                <span style="font-weight:700;">MTN 2 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="mtn2">₦800</span>
+              </div>
+              <div class="st-row">
+                <span style="font-weight:700;">MTN 3 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="mtn3">₦1,200</span>
+              </div>
+              <div class="st-row">
+                <span style="font-weight:700;">MTN 10 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="mtn10">₦2,600</span>
+              </div>
+              <div class="st-row">
+                <span style="font-weight:700;">GLO 1 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="glo1">₦380</span>
+              </div>
+              <div class="st-row">
+                <span style="font-weight:700;">AIRTEL 1 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="airtel1">₦410</span>
+              </div>
+              <div class="st-row">
+                <span style="font-weight:700;">9MOBILE 1 GB <span style="opacity:0.6;font-size:18px;">(30 Days)</span></span>
+                <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:var(--lime-400);" data-bind="nine1">₦390</span>
+              </div>
+            </div>
+
+            <div class="st-trust">
+              <div class="trust-pill">⚡ 3-Sec Delivery</div>
+              <div class="trust-pill">🛡️ Auto-Refund</div>
+              <div class="trust-pill">📺 Bills &amp; eSIMs</div>
+            </div>
+
+            <div class="st-cta">
+              <div>
+                <div style="font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:var(--emerald-600);">Buy Online Anytime</div>
+                <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:34px;font-weight:800;margin-top:4px;" data-bind="url">noroya.vercel.app</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:var(--emerald-600);">WhatsApp Us</div>
+                <div style="font-family:'JetBrains Mono',monospace;font-size:30px;font-weight:700;margin-top:4px;" data-bind="phone1">0814 388 9102</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ARTBOARD 3: WIDE BUSINESS BANNER -->
+      <section class="artboard-card">
+        <div class="artboard-header">
+          <div>
+            <div class="artboard-title">3. Wide Business Banner (1200 × 630)</div>
+            <div class="artboard-sub">Ideal for Facebook cover, X/Twitter header, WhatsApp Business catalog, and website previews</div>
+          </div>
+          <button class="btn-download" onclick="exportArtboard('artboard-banner', 'noroya-data-wide-banner.png')">
+            Download PNG (1200×630)
+          </button>
+        </div>
+
+        <div class="preview-frame scale-bn">
+          <div id="artboard-banner" class="flyer-banner">
+            <div class="bn-left">
+              <div>
+                <div style="display:flex;align-items:center;gap:14px;">
+                  <div style="width:50px;height:50px;border-radius:14px;background:var(--lime-400);color:var(--forest-950);display:flex;align-items:center;justify-content:center;font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:26px;">N</div>
+                  <div>
+                    <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:26px;font-weight:800;letter-spacing:-0.02em;" data-bind="brand">NOROYA DATA</div>
+                    <div style="font-size:12px;color:var(--lime-400);font-weight:700;letter-spacing:0.1em;text-transform:uppercase;">Fast • Reliable • Affordable</div>
+                  </div>
+                </div>
+
+                <h2 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:56px;font-weight:800;line-height:1.02;letter-spacing:-0.03em;margin-top:30px;">
+                  Nigeria's Smartest<br /><span style="color:var(--lime-400);">Cheap Data &amp; VTU</span><br />Platform.
+                </h2>
+
+                <p style="margin-top:16px;font-size:18px;color:#BFD0C1;line-height:1.45;max-width:560px;">
+                  Instant Data • Discounted Airtime • Electricity Tokens • DStv/GOtv • WAEC Pins • Foreign OTP Numbers &amp; Travel eSIMs.
+                </p>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:28px;padding-top:14px;border-top:1px solid rgba(255,255,255,0.14);">
+                <div>
+                  <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#9BB89D;font-weight:700;">Website</div>
+                  <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:22px;font-weight:800;color:var(--lime-400);" data-bind="url">noroya.vercel.app</div>
+                </div>
+                <div>
+                  <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.08em;color:#9BB89D;font-weight:700;">WhatsApp Support</div>
+                  <div style="font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:700;"><span data-bind="phone1">0814 388 9102</span> • <span data-bind="phone2">0703 451 9634</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bn-right">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                <span style="font-family:'Plus Jakarta Sans',sans-serif;font-size:18px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;">Top Data Deals</span>
+                <span style="background:var(--forest-900);color:var(--lime-400);font-size:11px;font-weight:800;padding:5px 12px;border-radius:999px;">30 DAYS</span>
+              </div>
+
+              <div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:var(--mtn);color:#000;">MTN</span> 1 GB</div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="mtn1">₦400</div>
+                </div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:var(--mtn);color:#000;">MTN</span> 2 GB</div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="mtn2">₦800</div>
+                </div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:var(--mtn);color:#000;">MTN</span> 5 GB <span class="hot-tag" style="background:var(--forest-900);color:var(--lime-400);">HOT</span></div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="mtn5">₦1,300</div>
+                </div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:var(--glo);color:#fff;">GLO</span> 1 GB</div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="glo1">₦380</div>
+                </div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:var(--airtel);color:#fff;">AIRTEL</span> 1 GB</div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="airtel1">₦410</div>
+                </div>
+                <div class="price-row">
+                  <div class="plan-vol" style="font-size:20px;"><span class="net-badge-sm" style="background:#006848;color:#8CC63F;">9MOBILE</span> 1 GB</div>
+                  <div class="plan-val" style="font-size:23px;" data-bind="nine1">₦390</div>
+                </div>
+              </div>
+
+              <div style="background:var(--forest-900);color:#fff;border-radius:14px;padding:12px 16px;text-align:center;font-family:'Plus Jakarta Sans',sans-serif;font-weight:800;font-size:14px;letter-spacing:0.03em;">
+                RESELLERS &amp; AGENTS WELCOME — SIGN UP FREE
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const bindings = {
+      inpBrand: 'brand',
+      inpUrl: 'url',
+      inpPhone1: 'phone1',
+      inpPhone2: 'phone2',
+      inpMtn1: 'mtn1',
+      inpMtn2: 'mtn2',
+      inpMtn3: 'mtn3',
+      inpMtn5: 'mtn5',
+      inpMtn10: 'mtn10',
+      inpGlo1: 'glo1',
+      inpGlo5: 'glo5',
+      inpAirtel1: 'airtel1',
+      inpNine1: 'nine1',
+    };
+
+    Object.entries(bindings).forEach(([inputId, bindKey]) => {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      input.addEventListener('input', () => {
+        document.querySelectorAll(`[data-bind="${bindKey}"]`).forEach(el => {
+          el.textContent = input.value;
+        });
+      });
+    });
+
+    async function exportArtboard(elementId, filename) {
+      const source = document.getElementById(elementId);
+      if (!source || typeof html2canvas === 'undefined') {
+        alert('Canvas exporter is still loading. Please try again in a moment.');
+        return;
+      }
+
+      // Clone off-screen at 1:1 native pixel resolution so CSS zoom never affects PNG quality
+      const clone = source.cloneNode(true);
+      clone.style.position = 'fixed';
+      clone.style.left = '-9999px';
+      clone.style.top = '0';
+      clone.style.zoom = '1';
+      document.body.appendChild(clone);
+
+      try {
+        const canvas = await html2canvas(clone, {
+          scale: 1,
+          useCORS: true,
+          backgroundColor: null,
+          width: source.offsetWidth,
+          height: source.offsetHeight,
+        });
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = canvas.toDataURL('image/png', 1.0);
+        link.click();
+      } finally {
+        document.body.removeChild(clone);
+      }
+    }
+
+    // Solo artboard mode for headless browser PNG/JPEG rendering
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const only = params.get('only');
+      const map = {
+        square: 'artboard-square',
+        status: 'artboard-status',
+        banner: 'artboard-banner',
+      };
+      const targetId = only && map[only];
+      if (!targetId) return;
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      document.body.innerHTML = '';
+      document.body.style.margin = '0';
+      document.body.style.padding = '0';
+      document.body.style.background = 'transparent';
+      document.body.style.overflow = 'hidden';
+      el.style.zoom = '1';
+      document.body.appendChild(el);
+    })();
+  </script>
+</body>
+</html>
