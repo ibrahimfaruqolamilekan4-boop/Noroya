@@ -10,6 +10,7 @@ interface AuthContextType {
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   setSimulatedUser: (profile: UserProfile | null) => void;
+  updateLocalProfile: (patch: Partial<UserProfile>) => void;
 }
 
 export const ADMIN_EMAILS = [
@@ -40,6 +41,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserProfile(null);
     }
     setLoading(false);
+  };
+
+  const updateLocalProfile = (patch: Partial<UserProfile>) => {
+    setUserProfile(prev => {
+      if (!prev) return prev;
+      const updated = { ...prev, ...patch };
+      try {
+        localStorage.setItem(`vtu_user_cache_${prev.uid}`, JSON.stringify(updated));
+      } catch (_) {}
+      return updated;
+    });
   };
 
   useEffect(() => {
@@ -174,6 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           role: (isAnyAdminEmail(sbUser.email) ? 'admin' : (sbProfile?.role || sbProfile?.user_role || 'user')),
           referralCode: sbProfile?.referral_code || '',
           phoneNumber: sbProfile?.phone_number || '',
+          phone_number: sbProfile?.phone_number || '',
           transactionPin: sbProfile?.transaction_pin || '',
           createdAt: sbProfile?.createdAt || sbProfile?.created_at || new Date().toISOString()
         };
@@ -203,6 +216,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   wallet_balance: latestBalance,
                   role: resolvedRole,
                   phoneNumber: data.phone_number || base.phoneNumber,
+                  phone_number: data.phone_number || (base as any).phone_number || base.phoneNumber,
                   transactionPin: data.transaction_pin || base.transactionPin,
                 };
                 localStorage.setItem(`vtu_user_cache_${sbUser.id}`, JSON.stringify(updatedProfile));
@@ -252,6 +266,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     wallet_balance: latestBalance,
                     role: resolvedRole,
                     phoneNumber: updated.phone_number || base.phoneNumber,
+                    phone_number: updated.phone_number || (base as any).phone_number || base.phoneNumber,
                     transactionPin: updated.transaction_pin || base.transactionPin,
                   };
                   localStorage.setItem(`vtu_user_cache_${sbUser.id}`, JSON.stringify(newProfile));
@@ -306,7 +321,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user: userProfile, loading, signInWithGoogle, signOut, setSimulatedUser }}>
+    <AuthContext.Provider value={{ user: userProfile, loading, signInWithGoogle, signOut, setSimulatedUser, updateLocalProfile }}>
       {children}
     </AuthContext.Provider>
   );

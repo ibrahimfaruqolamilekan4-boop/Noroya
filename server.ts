@@ -7689,6 +7689,64 @@ if (Object.keys(updateData).length <= 1) {
     }
   });
 
+  // ─── Save / Update Authenticated User Phone Number (Once & For All) ───
+  app.post("/api/profile/phone", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const rawPhone = String(req.body?.phone_number || req.body?.phone || "").trim();
+      const normalized = normalizeNigerianPhone(rawPhone);
+      if (!/^234[789][01]\d{8}$/.test(normalized)) {
+        return res.status(400).json({ error: "Please enter a valid 11-digit Nigerian phone number." });
+      }
+
+      const pgUuid = ensureUUID(authUser.id);
+      const localFormat = `0${normalized.slice(3)}`;
+      const plusFormat = `+${normalized}`;
+
+      // Check uniqueness across all profiles (service_role bypasses RLS)
+      const { data: existingRows, error: checkErr } = await supabase
+        .from('profiles')
+        .select('id')
+        .or(`phone_number.eq.${pgSafeFilter(normalized)},phone_number.eq.${pgSafeFilter(localFormat)},phone_number.eq.${pgSafeFilter(plusFormat)}`)
+        .neq('id', pgUuid)
+        .limit(1);
+
+      if (checkErr) {
+        console.error("[Save Phone Check Error]:", checkErr.message);
+        return res.status(500).json({ error: "Could not verify phone uniqueness. Please try again." });
+      }
+      if (existingRows && existingRows.length > 0) {
+        return res.status(409).json({ error: "This phone number is already registered to another account." });
+      }
+
+      const profile = await getOrCreateProfile(pgUuid, authUser.id, authUser.email);
+      if (!profile) {
+        return res.status(500).json({ error: "Could not load user profile." });
+      }
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('profiles')
+        .update({ phone_number: normalized, updated_at: new Date().toISOString() })
+        .eq('id', pgUuid)
+        .select('id, phone_number')
+        .single();
+
+      if (updateErr) {
+        console.error("[Save Phone Update Error]:", updateErr.message);
+        if (updateErr.code === '23505') {
+          return res.status(409).json({ error: "This phone number is already registered to another account." });
+        }
+        return res.status(500).json({ error: updateErr.message || "Failed to save phone number." });
+      }
+
+      return res.json({ success: true, phone_number: updated?.phone_number || normalized });
+    } catch (err: any) {
+      console.error("[Save Phone Exception]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to save phone number." });
+    }
+  });
+
   // ─── Wallet-to-Wallet Transfer: Authoritative Recipient Lookup & Transfer ───
   app.post("/api/wallet/lookup-recipient", recipientLookupRateLimit, async (req, res) => {
     const authUser = await requireUser(req, res);

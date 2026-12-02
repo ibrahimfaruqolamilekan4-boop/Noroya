@@ -98,7 +98,7 @@ const ADMIN_CONTACTS = [
 // ───────────────────────────────────────────────────────────────────────────
 
 export default function Dashboard({ user, onLogout }: { user: UserProfile; onLogout: () => void }) {
-  const { signOut, setSimulatedUser } = useAuth();
+  const { signOut, setSimulatedUser, updateLocalProfile } = useAuth();
   const [activeTab, setActiveTab] = React.useState('dashboard');
   const [showGlobalQR, setShowGlobalQR] = React.useState(false);
   const [defaultBillService, setDefaultBillService] = React.useState<'cable' | 'electricity' | 'exam' | 'betting' | null>(null);
@@ -940,30 +940,24 @@ function DashboardOverview({
     }
     setSavingPhone(true);
     try {
-      const currentUserId = (user as any)?.id || user?.uid;
-      const { data: existing, error: checkError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone_number', normalized)
-        .neq('id', currentUserId)
-        .maybeSingle();
+      const savedPhone = await withFreshSession(async (session) => {
+        const res = await fetch('/api/profile/phone', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ phone_number: normalized }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save phone number');
+        }
+        return data.phone_number || normalized;
+      });
 
-      if (checkError) throw checkError;
-      if (existing) {
-        toast.error('This phone number is already registered to another account.');
-        setSavingPhone(false);
-        return;
-      }
-
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .update({ phone_number: normalized })
-        .eq('id', currentUserId);
-
-      if (updateError) throw updateError;
-
-      (user as any).phone_number = normalized;
-      toast.success('Phone number added successfully!');
+      updateLocalProfile({ phoneNumber: savedPhone, phone_number: savedPhone } as any);
+      toast.success('Phone number saved to your account!');
       setShowAddPhoneModal(false);
       setNewPhoneNumber('');
     } catch (err: any) {
