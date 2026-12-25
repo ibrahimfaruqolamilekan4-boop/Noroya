@@ -69,12 +69,12 @@ ALTER TABLE public.banned_emails ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.banned_emails FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.banned_emails TO service_role;
 
--- 2. Fix foreign keys in public schema referencing auth.users(id)
---    so deleting users from Supabase Authentication Dashboard works cleanly.
---    IMPORTANT: For immutable ledger tables (transactions, wallet_transactions,
---    admin_wallet_adjustments, audit_logs), drop the FK constraint to auth.users
---    instead of cascading DELETE/UPDATE so ledger immutability triggers like
---    prevent_transaction_tampering() stay 100% intact and audit proof is preserved!
+-- 2. Fix ALL foreign keys in public schema referencing auth.users(id), public.profiles(id), or public.wallets(id)
+--    so deleting ANY user from Supabase Authentication Dashboard works cleanly.
+--    - Immutable ledger tables (transactions, wallet_transactions, admin_wallet_adjustments, audit_logs):
+--      drop the FK constraint so audit proof and prevent_transaction_tampering() stay 100% intact.
+--    - All other tables (including wallets, orders, notifications, etc.):
+--      convert to ON DELETE CASCADE (or ON DELETE SET NULL for nullable audit columns).
 DO $$
 DECLARE
   r record;
@@ -86,33 +86,37 @@ BEGIN
       con.conname,
       cls.relname AS table_name,
       att.attname AS column_name,
-      att.attnotnull AS is_not_null
+      att.attnotnull AS is_not_null,
+      fnsp.nspname AS target_schema,
+      fcls.relname AS target_table,
+      fatt.attname AS target_column
     FROM pg_constraint con
     JOIN pg_class cls ON cls.oid = con.conrelid
     JOIN pg_namespace nsp ON nsp.oid = cls.relnamespace
     JOIN pg_class fcls ON fcls.oid = con.confrelid
     JOIN pg_namespace fnsp ON fnsp.oid = fcls.relnamespace
-    JOIN LATERAL unnest(con.conkey) AS ck(attnum) ON true
+    JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS ck(attnum, ord) ON true
     JOIN pg_attribute att ON att.attrelid = cls.oid AND att.attnum = ck.attnum
+    JOIN LATERAL unnest(con.confkey) WITH ORDINALITY AS fck(attnum, ord) ON fck.ord = ck.ord
+    JOIN pg_attribute fatt ON fatt.attrelid = fcls.oid AND fatt.attnum = fck.attnum
     WHERE con.contype = 'f'
       AND nsp.nspname = 'public'
       AND (
         (fnsp.nspname = 'auth' AND fcls.relname = 'users')
-        OR (fnsp.nspname = 'public' AND fcls.relname = 'profiles' AND cls.relname IN ('transactions', 'wallet_transactions', 'admin_wallet_adjustments', 'audit_logs', 'ledger_entries'))
+        OR (fnsp.nspname = 'public' AND fcls.relname IN ('profiles', 'wallets'))
       )
+      AND array_length(con.conkey, 1) = 1
   LOOP
-    -- Immutable ledger tables: keep historical user_id as plain UUID without FK blocking Auth/profile deletes
     IF r.table_name IN ('transactions', 'wallet_transactions', 'admin_wallet_adjustments', 'audit_logs', 'ledger_entries') THEN
       BEGIN
         EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I', r.table_name, r.conname);
-        RAISE NOTICE 'Dropped blocking FK %.% (%) to preserve immutable ledger rows', r.table_name, r.conname, r.column_name;
+        RAISE NOTICE 'Dropped blocking FK %.% (%) -> %.%', r.table_name, r.conname, r.column_name, r.target_schema, r.target_table;
       EXCEPTION WHEN OTHERS THEN
         RAISE NOTICE 'Skipped dropping FK %.% (%): %', r.table_name, r.conname, r.column_name, SQLERRM;
       END;
       CONTINUE;
     END IF;
 
-    -- All other tables: convert to ON DELETE CASCADE (or ON DELETE SET NULL for nullable audit columns)
     IF r.is_not_null THEN
       action_clause := 'ON DELETE CASCADE';
     ELSIF r.column_name IN ('admin_id', 'approved_by', 'created_by', 'updated_by', 'referred_by') THEN
@@ -124,21 +128,24 @@ BEGIN
     BEGIN
       EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I', r.table_name, r.conname);
       EXECUTE format(
-        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES auth.users(id) %s',
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES %I.%I(%I) %s',
         r.table_name,
         r.conname,
         r.column_name,
+        r.target_schema,
+        r.target_table,
+        r.target_column,
         action_clause
       );
-      RAISE NOTICE 'Updated FK %.% (%) -> %', r.table_name, r.conname, r.column_name, action_clause;
+      RAISE NOTICE 'Updated FK %.% (%) -> %.%(%) %', r.table_name, r.conname, r.column_name, r.target_schema, r.target_table, r.target_column, action_clause;
     EXCEPTION WHEN OTHERS THEN
       RAISE NOTICE 'Skipped FK %.% (%): %', r.table_name, r.conname, r.column_name, SQLERRM;
     END;
   END LOOP;
 END $$;
 
--- 3. Safely delete attacker account chinedu.okafor.ng+1798165363@gmail.com
---    (Preserves immutable ledger rows in transactions/admin_wallet_adjustments for audit evidence)
+-- 3. Delete attacker account chinedu.okafor.ng+1798165363@gmail.com
+--    (keeps historical rows in transactions/admin_wallet_adjustments untouched)
 DO $$
 DECLARE
   target_uid uuid;
@@ -154,7 +161,7 @@ BEGIN
       FROM information_schema.columns
       WHERE table_schema = 'public'
         AND table_name IN (
-          'orders', 'notifications', 'referrals', 'support_tickets',
+          'wallets', 'orders', 'notifications', 'referrals', 'support_tickets',
           'esim_inquiries', 'marketplace_orders', 'virtual_accounts', 'users', 'profiles'
         )
         AND column_name IN ('user_id', 'id')

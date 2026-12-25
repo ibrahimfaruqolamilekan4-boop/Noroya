@@ -647,6 +647,7 @@ async function startServer() {
   // Immutable ledger tables (transactions, wallet_transactions, admin_wallet_adjustments) are intentionally preserved for audit evidence.
   const purgeUserDependents = async (userId: string, email?: string | null) => {
     const tablesByUserId = [
+      "wallets",
       "orders",
       "notifications",
       "referrals",

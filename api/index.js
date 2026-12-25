@@ -879,6 +879,7 @@ async function startServer() {
   };
   const purgeUserDependents = async (userId, email) => {
     const tablesByUserId = [
+      "wallets",
       "orders",
       "notifications",
       "referrals",
