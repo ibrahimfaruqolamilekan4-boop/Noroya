@@ -69,8 +69,12 @@ ALTER TABLE public.banned_emails ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.banned_emails FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.banned_emails TO service_role;
 
--- 2. Fix ALL foreign keys in public schema referencing auth.users(id)
+-- 2. Fix foreign keys in public schema referencing auth.users(id)
 --    so deleting users from Supabase Authentication Dashboard works cleanly.
+--    IMPORTANT: For immutable ledger tables (transactions, wallet_transactions,
+--    admin_wallet_adjustments, audit_logs), drop the FK constraint to auth.users
+--    instead of cascading DELETE/UPDATE so ledger immutability triggers like
+--    prevent_transaction_tampering() stay 100% intact and audit proof is preserved!
 DO $$
 DECLARE
   r record;
@@ -92,11 +96,23 @@ BEGIN
     JOIN pg_attribute att ON att.attrelid = cls.oid AND att.attnum = ck.attnum
     WHERE con.contype = 'f'
       AND nsp.nspname = 'public'
-      AND fnsp.nspname = 'auth'
-      AND fcls.relname = 'users'
-      AND con.confdeltype NOT IN ('c', 'n') -- not already CASCADE or SET NULL
+      AND (
+        (fnsp.nspname = 'auth' AND fcls.relname = 'users')
+        OR (fnsp.nspname = 'public' AND fcls.relname = 'profiles' AND cls.relname IN ('transactions', 'wallet_transactions', 'admin_wallet_adjustments', 'audit_logs', 'ledger_entries'))
+      )
   LOOP
-    -- Use SET NULL for nullable audit columns, CASCADE for ownership columns
+    -- Immutable ledger tables: keep historical user_id as plain UUID without FK blocking Auth/profile deletes
+    IF r.table_name IN ('transactions', 'wallet_transactions', 'admin_wallet_adjustments', 'audit_logs', 'ledger_entries') THEN
+      BEGIN
+        EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I', r.table_name, r.conname);
+        RAISE NOTICE 'Dropped blocking FK %.% (%) to preserve immutable ledger rows', r.table_name, r.conname, r.column_name;
+      EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'Skipped dropping FK %.% (%): %', r.table_name, r.conname, r.column_name, SQLERRM;
+      END;
+      CONTINUE;
+    END IF;
+
+    -- All other tables: convert to ON DELETE CASCADE (or ON DELETE SET NULL for nullable audit columns)
     IF r.is_not_null THEN
       action_clause := 'ON DELETE CASCADE';
     ELSIF r.column_name IN ('admin_id', 'approved_by', 'created_by', 'updated_by', 'referred_by') THEN
@@ -122,7 +138,7 @@ BEGIN
 END $$;
 
 -- 3. Safely delete attacker account chinedu.okafor.ng+1798165363@gmail.com
---    (and clean any matching rows in public tables)
+--    (Preserves immutable ledger rows in transactions/admin_wallet_adjustments for audit evidence)
 DO $$
 DECLARE
   target_uid uuid;
@@ -133,13 +149,11 @@ BEGIN
     WHERE lower(email) = 'chinedu.okafor.ng+1798165363@gmail.com'
        OR public.canonicalize_gmail(email) = public.canonicalize_gmail('chinedu.okafor.ng+1798165363@gmail.com')
   LOOP
-    -- Delete dependent rows in known public tables if they exist
     FOR tbl IN
       SELECT table_name, column_name
       FROM information_schema.columns
       WHERE table_schema = 'public'
         AND table_name IN (
-          'admin_wallet_adjustments', 'transactions', 'wallet_transactions',
           'orders', 'notifications', 'referrals', 'support_tickets',
           'esim_inquiries', 'marketplace_orders', 'virtual_accounts', 'users', 'profiles'
         )
@@ -153,7 +167,6 @@ BEGIN
       END;
     END LOOP;
 
-    -- Delete from auth sessions / identities / users
     BEGIN DELETE FROM auth.sessions WHERE user_id = target_uid; EXCEPTION WHEN OTHERS THEN NULL; END;
     BEGIN DELETE FROM auth.refresh_tokens WHERE user_id::text = target_uid::text; EXCEPTION WHEN OTHERS THEN NULL; END;
     BEGIN DELETE FROM auth.identities WHERE user_id = target_uid; EXCEPTION WHEN OTHERS THEN NULL; END;
@@ -161,7 +174,6 @@ BEGIN
     RAISE NOTICE 'Deleted attacker auth.users id=%', target_uid;
   END LOOP;
 
-  -- Also remove any orphaned profile/user rows matching attacker email
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'profiles') THEN
     DELETE FROM public.profiles
     WHERE lower(coalesce(email, '')) = 'chinedu.okafor.ng+1798165363@gmail.com'

@@ -644,11 +644,9 @@ async function startServer() {
   };
 
   // Cleanup helper for deleting dependent rows referencing auth.users / profiles before removing a user account.
+  // Immutable ledger tables (transactions, wallet_transactions, admin_wallet_adjustments) are intentionally preserved for audit evidence.
   const purgeUserDependents = async (userId: string, email?: string | null) => {
     const tablesByUserId = [
-      "admin_wallet_adjustments",
-      "transactions",
-      "wallet_transactions",
       "orders",
       "notifications",
       "referrals",
@@ -671,7 +669,7 @@ async function startServer() {
     }
     if (email) {
       const cleanEmail = String(email).toLowerCase().trim();
-      for (const tbl of ["profiles", "users", "transactions"]) {
+      for (const tbl of ["profiles", "users"]) {
         try {
           await supabase.from(tbl).delete().ilike("email", cleanEmail);
         } catch (_) {}

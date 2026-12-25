@@ -879,9 +879,6 @@ async function startServer() {
   };
   const purgeUserDependents = async (userId, email) => {
     const tablesByUserId = [
-      "admin_wallet_adjustments",
-      "transactions",
-      "wallet_transactions",
       "orders",
       "notifications",
       "referrals",
@@ -906,7 +903,7 @@ async function startServer() {
     }
     if (email) {
       const cleanEmail = String(email).toLowerCase().trim();
-      for (const tbl of ["profiles", "users", "transactions"]) {
+      for (const tbl of ["profiles", "users"]) {
         try {
           await supabase.from(tbl).delete().ilike("email", cleanEmail);
         } catch (_) {
