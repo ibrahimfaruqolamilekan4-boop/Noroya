@@ -124,13 +124,11 @@ export const DEFAULT_FALLBACK_LISTINGS: MarketplaceListing[] = [];
 async function marketplaceFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession();
   const token = session?.access_token || '';
-  const email = session?.user?.email || '';
   const res = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      ...(email ? { 'x-admin-email': email } : {}),
       ...(options?.headers || {}),
     },
   });

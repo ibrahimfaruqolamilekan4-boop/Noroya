@@ -61,24 +61,20 @@ import { collection, query, onSnapshot, orderBy, doc, setDoc } from 'firebase/fi
 import { db } from '../lib/firebase';
 import { toast } from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
+import { purchaseAirtime, purchaseDataBundle } from '../lib/recharge';
+import { fetchWalletSnapshot, lookupTransferRecipient, executeWalletTransfer } from '../lib/walletApi';
 
-import { calculateFundingFee } from '../lib/fundingFee';
-import { lookupTransferRecipient, executeWalletTransfer } from '../lib/walletApi';
-import { normalizeNigerianPhone, isValidNigerianPhone } from '../lib/validation';
-import { withFreshSession, SESSION_EXPIRED_MESSAGE } from '../lib/authSession';
-import { getSavedRecipients, addSavedRecipient, removeSavedRecipient, formatLocalPhone } from '../lib/recipientService';
-import { hasTransactionPin, setTransactionPin } from '../lib/pinService';
-import type { SavedRecipient } from '../types';
-import ErrorBoundary from './ErrorBoundary';
-import ServicePurchase from './ServicePurchase';
-import PayBillsSection from './PayBillsSection';
-import AdminPanelSection from './AdminPanelSection';
-import ElectricitySection from './ElectricitySection';
-import BettingSection from './BettingSection';
-import CableTvSection from './CableTvSection';
-import ResellerPortal from './ResellerPortal';
-import TransactionHistory from './TransactionHistory';
-import { MarketplaceHome } from './Marketplace/MarketplaceHome';
+const ServicePurchase = React.lazy(() => import('./ServicePurchase'));
+const PayBillsSection = React.lazy(() => import('./PayBillsSection'));
+const AdminPanelSection = React.lazy(() => import('./AdminPanelSection'));
+const ElectricitySection = React.lazy(() => import('./ElectricitySection'));
+const BettingSection = React.lazy(() => import('./BettingSection'));
+const CableTvSection = React.lazy(() => import('./CableTvSection'));
+const ResellerPortal = React.lazy(() => import('./ResellerPortal'));
+const TransactionHistory = React.lazy(() => import('./TransactionHistory'));
+const MarketplaceHome = React.lazy(() =>
+  import('./Marketplace/MarketplaceHome').then((m) => ({ default: m.MarketplaceHome }))
+);
 
 // Admin WhatsApp contacts — edit labels/numbers here any time.
 const ADMIN_CONTACTS = [
@@ -118,29 +114,6 @@ export default function Dashboard({ user, onLogout }: { user: UserProfile; onLog
   const [showSupportHub, setShowSupportHub] = React.useState(false);
   const [broadcastAlert, setBroadcastAlert] = React.useState<string | null>(null);
 
-  const handleShareReceiptWhatsApp = (tx: Transaction) => {
-    const formattedDate = new Date(tx.createdAt).toLocaleString('en-NG', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-    const text = 
-`🧾 *NORODATA TRANSACTION RECEIPT*
-━━━━━━━━━━━━━━━━━━━━
-*Status:* ✅ Approved / Successful
-*Amount:* ₦${Number(tx.amount || 0).toLocaleString()}
-*Type:* ${String(tx.type || 'Transaction').toUpperCase()}
-*Description:* ${tx.description || 'N/A'}
-*Reference:* ${tx.reference || 'N/A'}
-*Date:* ${formattedDate}
-━━━━━━━━━━━━━━━━━━━━
-_Thank you for choosing NORODATA!_
-_Instant Data, Airtime & Utility Payments._
-🌐 https://norodata.com`;
-
-    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
-
 
   const downloadQR = (id, filename) => {
     const svg = document.getElementById(id);
@@ -169,21 +142,19 @@ _Instant Data, Airtime & Utility Payments._
     if (storedAnn) setBroadcastAlert(storedAnn);
   }, [activeTab]);
 
-  // Support programmatically switching tabs from child components or modals
+  // Ensure Deposit Funds button / Marketplace "Fund Wallet First" works from any tab
   React.useEffect(() => {
-    const handleTabNav = (e: any) => {
-      const targetTab = e.detail;
-      if (typeof targetTab === 'string' && targetTab) {
-        setActiveTab(targetTab);
+    const handleOpenFundFromAnyTab = () => {
+      if (activeTab !== 'dashboard') {
+        setActiveTab('dashboard');
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('open-fund-modal'));
+        }, 120);
       }
     };
-    window.addEventListener('navigate-tab', handleTabNav);
-    window.addEventListener('navigate-to-tab', handleTabNav);
-    return () => {
-      window.removeEventListener('navigate-tab', handleTabNav);
-      window.removeEventListener('navigate-to-tab', handleTabNav);
-    };
-  }, []);
+    window.addEventListener('open-fund-modal', handleOpenFundFromAnyTab);
+    return () => window.removeEventListener('open-fund-modal', handleOpenFundFromAnyTab);
+  }, [activeTab]);
 
   // Auto-logout after 15 minutes
   React.useEffect(() => {
@@ -228,8 +199,26 @@ _Instant Data, Airtime & Utility Payments._
     { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
   ];
 
-  if (user.role === 'admin') {
-    sidebarItems.push({ id: 'admin', label: 'Admin Control', icon: <ShieldCheck size={18} /> });
+  const isOperator =
+    user.role === 'operator' ||
+    [
+      'jeffholland299@gmail.com',
+      'triumphanttosin@gmail.com',
+    ].includes((user.email || '').toLowerCase().trim());
+
+  const isUserAdmin =
+    user.role === 'admin' ||
+    isOperator ||
+    ['ibrahimfaruqolamilekan4@gmail.com', 'adewaleogunkeye200@gmail.com'].includes(
+      (user.email || '').toLowerCase().trim()
+    );
+
+  if (isUserAdmin) {
+    sidebarItems.push({
+      id: 'admin',
+      label: isOperator ? 'Numbers & eSIM Desk' : 'Admin Control',
+      icon: <ShieldCheck size={18} />,
+    });
   }
 
   const handleLoggedOut = () => {
@@ -239,8 +228,8 @@ _Instant Data, Airtime & Utility Payments._
 
   // Page title per tab
   const pageTitles: Record<string, { title: string; sub: string }> = {
- dashboard: { title: `Good morning, ${user.fullName?.split(' ')[0] || 'there'} `, sub: 'Everything you need, in one calm place.' },
- marketplace: { title: 'Digital Marketplace ', sub: 'Buy & sell foreign numbers (US, UK, Canada) & social media accounts.' },
+    dashboard: { title: `Good morning, ${user.fullName?.split(' ')[0] || 'there'} ✦`, sub: 'Everything you need, in one calm place.' },
+    marketplace: { title: 'Digital Marketplace 🛍️', sub: 'Buy & sell foreign numbers (US, UK, Canada) & social media accounts.' },
     'buy-data': { title: 'Buy data', sub: 'Simple, secure and ready when you are.' },
     'buy-airtime': { title: 'Buy airtime', sub: 'Top up instantly across all networks.' },
     electricity: { title: 'Pay electricity', sub: 'Prepaid and postpaid tokens.' },
@@ -281,9 +270,9 @@ _Instant Data, Airtime & Utility Payments._
               <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ backgroundColor: '#3B7A3B' }}>
-                    <span className="text-white font-bold text-sm">N</span>
+                    <span className="text-white font-black text-sm">N</span>
                   </div>
-                  <span className="font-bold text-gray-900 tracking-tight">NORODATA</span>
+                  <span className="font-black text-gray-900 tracking-tight">NORODATA</span>
                 </div>
                 <button
                   onClick={() => setIsMobileMenuOpen(false)}
@@ -342,9 +331,9 @@ _Instant Data, Airtime & Utility Payments._
       <aside className="hidden md:flex fixed top-0 left-0 bottom-0 w-60 flex-col bg-white border-r border-gray-100 z-40">
         <div className="flex items-center gap-3 px-6 py-5 border-b border-gray-100">
           <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ backgroundColor: '#3B7A3B' }}>
-            <span className="text-white font-bold text-sm">N</span>
+            <span className="text-white font-black text-sm">N</span>
           </div>
-          <span className="font-bold text-gray-900 tracking-tight text-base">NORODATA</span>
+          <span className="font-black text-gray-900 tracking-tight text-base">NORODATA</span>
         </div>
 
         <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-0.5">
@@ -402,9 +391,9 @@ _Instant Data, Airtime & Utility Payments._
             {/* Mobile logo */}
             <div className="flex items-center gap-2 md:hidden">
               <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ backgroundColor: '#3B7A3B' }}>
-                <span className="text-white font-bold text-xs">N</span>
+                <span className="text-white font-black text-xs">N</span>
               </div>
-              <span className="font-bold text-gray-900 text-sm tracking-tight">NORODATA</span>
+              <span className="font-black text-gray-900 text-sm tracking-tight">NORODATA</span>
             </div>
           </div>
 
@@ -413,7 +402,7 @@ _Instant Data, Airtime & Utility Payments._
             {/* Transfer button */}
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('open-transfer-modal'))}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold transition-all hover:brightness-95 border"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold transition-all hover:brightness-95 active:scale-95 border"
               style={{ backgroundColor: '#F0F0EC', borderColor: '#D4D4CE', color: '#132613' }}
             >
               <Send size={14} />
@@ -430,7 +419,7 @@ _Instant Data, Airtime & Utility Payments._
             {/* Deposit funds button */}
             <button
               onClick={() => window.dispatchEvent(new CustomEvent('open-fund-modal'))}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-sm font-bold transition-all hover:brightness-110"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-sm font-bold transition-all hover:brightness-110 active:scale-95"
               style={{ backgroundColor: '#3B7A3B' }}
             >
               <span className="text-base leading-none">+</span>
@@ -439,14 +428,14 @@ _Instant Data, Airtime & Utility Payments._
             </button>
             <button
               onClick={() => setShowGlobalQR(true)}
-              className="sm:hidden flex items-center justify-center w-9 h-9 rounded-xl bg-gray-100 text-gray-700 border border-gray-200"
+              className="sm:hidden flex items-center justify-center w-9 h-9 rounded-xl bg-gray-100 text-gray-700 active:scale-95 border border-gray-200"
             >
               <Scan size={16} />
             </button>
 
             <div className="hidden sm:flex items-center gap-2.5">
               <div
-                className="w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-semibold"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-bold"
                 style={{ backgroundColor: '#3B7A3B' }}
               >
                 {(user.fullName?.[0] || 'U').toUpperCase()}
@@ -459,7 +448,7 @@ _Instant Data, Airtime & Utility Payments._
         {broadcastAlert && (
           <div className="px-6 py-3 text-white flex justify-between items-center text-sm" style={{ backgroundColor: '#3B7A3B' }}>
             <div className="flex items-center gap-2 font-medium">
- <span></span>
+              <span>📢</span>
               <span>{broadcastAlert}</span>
             </div>
             <button
@@ -473,24 +462,37 @@ _Instant Data, Airtime & Utility Payments._
 
         {/* ── Page heading ────────────────────────────────────────────── */}
         <div className="px-4 md:px-8 pt-6 pb-2">
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 tracking-tight">{currentPage.title}</h1>
+          <h1 className="text-2xl md:text-3xl font-black text-gray-900 tracking-tight">{currentPage.title}</h1>
           <p className="text-sm text-gray-500 mt-0.5 font-medium">{currentPage.sub}</p>
         </div>
 
         {/* ── Page content ────────────────────────────────────────────── */}
         <main className="flex-1 px-4 md:px-8 py-4 pb-24">
-          <ErrorBoundary fallbackTitle="An error occurred displaying this view">
-            {activeTab === 'dashboard' && (
-              <DashboardOverview
+          {activeTab === 'dashboard' && (
+            <DashboardOverview
+              user={user}
+              setTab={setTabAndService}
+              transactions={transactions}
+              onSelectTx={setSelectedReceiptTx}
+            />
+          )}
+          <React.Suspense fallback={
+            <div className="flex flex-col items-center justify-center py-24 space-y-3">
+              <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+              <p className="text-xs text-slate-500 font-semibold">Loading section...</p>
+            </div>
+          }>
+            {activeTab === 'marketplace' && (
+              <MarketplaceHome
+                currentUser={user}
                 user={user}
-                setTab={setTabAndService}
-                transactions={transactions}
-                onSelectTx={setSelectedReceiptTx}
+                onBalanceUpdate={(newBal) => {
+                  window.dispatchEvent(new CustomEvent('wallet-balance-updated', { detail: { balance: newBal } }));
+                }}
               />
             )}
-            {activeTab === 'marketplace' && <MarketplaceHome user={user} />}
-            {activeTab === 'buy-data' && <ServicePurchase type="data" onNavigateToSettings={() => setActiveTab('settings')} />}
-            {activeTab === 'buy-airtime' && <ServicePurchase type="airtime" onNavigateToSettings={() => setActiveTab('settings')} />}
+            {activeTab === 'buy-data' && <ServicePurchase type="data" />}
+            {activeTab === 'buy-airtime' && <ServicePurchase type="airtime" />}
             {activeTab === 'electricity' && <ElectricitySection />}
             {activeTab === 'cable' && <CableTvSection />}
             {activeTab === 'betting' && <BettingSection />}
@@ -498,17 +500,17 @@ _Instant Data, Airtime & Utility Payments._
             {activeTab === 'bills' && <PayBillsSection defaultServiceId={defaultBillService} />}
             {activeTab === 'history' && <TransactionHistory user={user} onSelectTx={setSelectedReceiptTx} />}
             {activeTab === 'referrals' && <ReferralSection user={user} transactions={transactions} />}
-            {activeTab === 'settings' && <SettingsSection user={user} onReturnToPurchase={() => setActiveTab('buy-data')} />}
+            {activeTab === 'settings' && <SettingsSection user={user} />}
             {activeTab === 'admin' && <AdminPanelSection />}
-          </ErrorBoundary>
+          </React.Suspense>
         </main>
       </div>
 
       {/* ── Floating WhatsApp support button ─────────────────────────── */}
-      <div className="fixed right-4 bottom-20 md:bottom-6 z-40 print:hidden">
+      <div className="fixed right-5 bottom-6 z-40 print:hidden">
         <button
           onClick={() => setShowSupportHub(!showSupportHub)}
-          className="flex items-center gap-2 px-4 py-3 rounded-2xl text-white font-bold text-sm shadow-xl transition-all cursor-pointer"
+          className="flex items-center gap-2 px-4 py-3 rounded-2xl text-white font-bold text-sm shadow-xl transition-all hover:scale-105 active:scale-95"
           style={{ backgroundColor: '#25D366' }}
           title="WhatsApp Support"
         >
@@ -568,50 +570,6 @@ _Instant Data, Airtime & Utility Payments._
         </AnimatePresence>
       </div>
 
-      {/* ── Mobile App Bottom Navigation Dock ───────────────────────── */}
-      <nav className="md:hidden fixed bottom-3 left-3 right-3 z-40 bg-[#132613]/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl px-2 py-1.5 flex items-center justify-around print:hidden">
-        {[
-          { id: 'dashboard', label: 'Home', icon: <LayoutDashboard size={19} /> },
-          { id: 'buy-data', label: 'Data', icon: <Wifi size={19} /> },
-          { id: 'buy-airtime', label: 'Airtime', icon: <Zap size={19} /> },
-          { id: 'marketplace', label: 'Market', icon: <ShoppingBag size={19} />, badge: 'HOT' },
-          { id: 'history', label: 'History', icon: <History size={19} /> },
-        ].map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => {
-                setActiveTab(tab.id);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={cn(
-                'relative flex flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-all duration-200 cursor-pointer',
-                isActive ? 'text-[#B5D430]' : 'text-white/70 hover:text-white'
-              )}
-            >
-              <div className="relative">
-                {tab.icon}
-                {tab.badge && (
-                  <span className="absolute -top-1.5 -right-3 text-[9px] font-bold bg-rose-500 text-white px-1 py-0.2 rounded-full leading-tight shadow-sm animate-pulse">
-                    {tab.badge}
-                  </span>
-                )}
-              </div>
-              <span className={cn('text-[10px] mt-0.5 tracking-tight font-semibold', isActive ? 'text-[#B5D430]' : 'text-white/70')}>
-                {tab.label}
-              </span>
-              {isActive && (
-                <motion.div
-                  layoutId="mobile-dock-active"
-                  className="absolute -bottom-0.5 w-4 h-0.5 rounded-full bg-[#B5D430]"
-                />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
       {/* ── E-Receipt Modal ──────────────────────────────────────────── */}
       <AnimatePresence>
         {selectedReceiptTx && (
@@ -633,13 +591,13 @@ _Instant Data, Airtime & Utility Payments._
                 <div className="w-12 h-12 rounded-full bg-green-100 text-green-600 flex items-center justify-center mx-auto">
                   <CheckCircle2 size={24} />
                 </div>
-                <h4 className="font-bold text-gray-900 text-xl">Transaction Receipt</h4>
-                <p className="text-xs text-green-600 font-bold ">Approved</p>
+                <h4 className="font-black text-gray-900 text-xl">Transaction Receipt</h4>
+                <p className="text-xs text-green-600 font-bold uppercase tracking-widest">Approved</p>
               </div>
 
               <div className="bg-gray-50 rounded-2xl p-5 text-center">
-                <p className="text-xs font-bold text-gray-400 ">Amount Charged</p>
-                <p className="text-3xl font-bold text-gray-900 mt-1 tracking-tight">
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Amount Charged</p>
+                <p className="text-3xl font-black text-gray-900 mt-1 tracking-tight">
                   {formatCurrency(selectedReceiptTx.amount)}
                 </p>
               </div>
@@ -652,45 +610,35 @@ _Instant Data, Airtime & Utility Payments._
                   { label: 'Date', val: new Date(selectedReceiptTx.createdAt).toLocaleString() },
                 ].map(({ label, val, mono }) => (
                   <div key={label} className="flex justify-between items-start gap-4">
-                    <span className="text-xs font-bold text-gray-400 shrink-0">{label}</span>
+                    <span className="text-xs font-bold text-gray-400 uppercase tracking-wider shrink-0">{label}</span>
                     <span className={cn('font-semibold text-right text-xs', mono && 'font-mono')}>{val}</span>
                   </div>
                 ))}
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold text-gray-400 ">Status</span>
-                  <span className="px-2.5 py-1 bg-green-500 text-white rounded-lg text-xs font-bold ">
+                  <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">Status</span>
+                  <span className="px-2.5 py-1 bg-green-500 text-white rounded-lg text-xs font-bold uppercase">
                     {selectedReceiptTx.status}
                   </span>
                 </div>
               </div>
 
-              <div className="space-y-2 pt-3 border-t border-gray-100">
+              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-gray-100">
                 <button
-                  type="button"
-                  onClick={() => handleShareReceiptWhatsApp(selectedReceiptTx)}
-                  className="w-full flex items-center justify-center gap-2 text-white font-bold rounded-xl py-3 text-sm bg-green-600 hover:bg-green-700 transition-all shadow-sm cursor-pointer"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`Receipt ID: ${selectedReceiptTx.reference}\nAmount: ₦${selectedReceiptTx.amount}\nDate: ${new Date(selectedReceiptTx.createdAt).toLocaleString()}\nStatus: SUCCESS`);
+                    toast.success('Copied!');
+                  }}
+                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl py-3 text-sm transition-all"
                 >
-                  <Share2 size={16} />
-                  Share Receipt to WhatsApp
+                  Copy Details
                 </button>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(`Receipt ID: ${selectedReceiptTx.reference}\nAmount: ₦${selectedReceiptTx.amount}\nDate: ${new Date(selectedReceiptTx.createdAt).toLocaleString()}\nStatus: SUCCESS`);
-                      toast.success('Copied!');
-                    }}
-                    className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl py-2.5 text-sm transition-all cursor-pointer"
-                  >
-                    Copy Details
-                  </button>
-                  <button
-                    onClick={() => window.print()}
-                    className="text-white font-bold rounded-xl py-2.5 text-sm transition-all cursor-pointer"
-                    style={{ backgroundColor: '#3B7A3B' }}
-                  >
-                    Print Receipt
-                  </button>
-                </div>
+                <button
+                  onClick={() => window.print()}
+                  className="text-white font-bold rounded-xl py-3 text-sm transition-all"
+                  style={{ backgroundColor: '#3B7A3B' }}
+                >
+                  Print Receipt
+                </button>
               </div>
 
               <button
@@ -719,7 +667,7 @@ _Instant Data, Airtime & Utility Payments._
               className="relative bg-white rounded-3xl p-6 shadow-2xl z-10 max-w-sm w-full text-center print:hidden"
             >
               <div className="flex justify-between items-center mb-4">
-                <h3 className="text-gray-900 font-bold text-lg">My Profile QR</h3>
+                <h3 className="text-gray-900 font-black text-lg">My Profile QR</h3>
                 <button onClick={() => setShowGlobalQR(false)} className="p-1.5 rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors">
                   <X size={16} />
                 </button>
@@ -748,14 +696,14 @@ _Instant Data, Airtime & Utility Payments._
                     navigator.clipboard.writeText(`${window.location.origin}/signup?ref=${user.referralCode}`);
                     toast.success('Link copied!');
                   }}
-                  className="flex-1 py-3 rounded-xl font-bold text-white shadow-md transition-all text-sm"
+                  className="flex-1 py-3 rounded-xl font-bold text-white shadow-md active:scale-95 transition-all text-sm"
                   style={{ backgroundColor: '#3B7A3B' }}
                 >
                   Copy Link
                 </button>
                 <button 
                   onClick={() => downloadQR("global-qr-code", "NORODATA-QR.png")}
-                  className="flex-1 py-3 rounded-xl font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 transition-all border border-gray-200 text-sm"
+                  className="flex-1 py-3 rounded-xl font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-95 transition-all border border-gray-200 text-sm"
                 >
                   Download PNG
                 </button>
@@ -763,9 +711,9 @@ _Instant Data, Airtime & Utility Payments._
               <div className="mt-2">
                 <button 
                   onClick={() => window.print()}
-                  className="w-full py-3 rounded-xl font-bold text-gray-900 bg-white border-2 border-gray-100 hover:border-gray-300 transition-all flex justify-center items-center gap-2 text-sm"
+                  className="w-full py-3 rounded-xl font-bold text-gray-900 bg-white border-2 border-gray-100 hover:border-gray-300 active:scale-95 transition-all flex justify-center items-center gap-2 text-sm"
                 >
- Print A4 Flyer
+                  🖨️ Print A4 Flyer
                 </button>
               </div>
             </motion.div>
@@ -776,9 +724,9 @@ _Instant Data, Airtime & Utility Payments._
       {/* A4 Printable Flyer (Only visible when printing) */}
       <div className="hidden print:flex fixed inset-0 z-[999999] bg-white w-full h-full flex-col items-center justify-center text-center p-8">
         <div className="w-32 h-32 rounded-[2rem] flex items-center justify-center bg-[#3B7A3B] mb-6 shadow-lg border-4 border-gray-100">
-          <span className="text-white font-bold text-7xl">N</span>
+          <span className="text-white font-black text-7xl">N</span>
         </div>
-        <h1 className="text-6xl font-bold text-gray-900 mb-4 tracking-tighter">NORODATA</h1>
+        <h1 className="text-6xl font-black text-gray-900 mb-4 tracking-tighter">NORODATA</h1>
         <h2 className="text-4xl font-bold text-[#3B7A3B] mb-16 tracking-tight">Buy Cheap Data Instantly!</h2>
         
         <div className="p-6 bg-white border-4 border-gray-100 rounded-[2rem] shadow-sm inline-block mb-16">
@@ -792,7 +740,7 @@ _Instant Data, Airtime & Utility Payments._
         </div>
         
         <p className="text-3xl font-bold text-gray-800 leading-snug">Scan to join & send money to<br/>{user.fullName}</p>
-        <p className="text-2xl font-bold mt-6 tracking-wide text-[#3B7A3B]">{window.location.origin}</p>
+        <p className="text-2xl font-black mt-6 tracking-wide text-[#3B7A3B]">{window.location.origin}</p>
       </div>
 
     </>
@@ -822,20 +770,7 @@ function DashboardOverview({
 }) {
   const { setSimulatedUser } = useAuth();
   const [currentBalance, setCurrentBalance] = React.useState(0);
-  const [hideBalance, setHideBalance] = React.useState(() => {
-    return typeof window !== 'undefined' && localStorage.getItem('norodata_hide_balance') === 'true';
-  });
-
-  const toggleHideBalance = () => {
-    setHideBalance((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('norodata_hide_balance', String(next));
-      } catch (_) {}
-      return next;
-    });
-  };
-
+  const [hideBalance, setHideBalance] = React.useState(false);
   const [isUpdating, setIsUpdating] = React.useState(false);
 
   // Fund modal state
@@ -843,6 +778,7 @@ function DashboardOverview({
   const [fundingTab, setFundingTab] = React.useState<'gateway' | 'manual'>('gateway');
   const [opayAmount, setOpayAmount] = React.useState('2000');
   const [manualAmount, setManualAmount] = React.useState('');
+  const [manualSenderName, setManualSenderName] = React.useState('');
   const [copiedAccount, setCopiedAccount] = React.useState(false);
   const [fwLoading, setFwLoading] = React.useState(false);
 
@@ -851,35 +787,9 @@ function DashboardOverview({
   const [transferUid, setTransferUid] = React.useState('');
   const [transferAmount, setTransferAmount] = React.useState('');
   const [transferNote, setTransferNote] = React.useState('');
-  const [transferPin, setTransferPin] = React.useState('');
   const [transferRecipient, setTransferRecipient] = React.useState<any>(null);
   const [transferStep, setTransferStep] = React.useState<'input' | 'confirm'>('input');
   const [transferLoading, setTransferLoading] = React.useState(false);
-  const [savedRecipients, setSavedRecipients] = React.useState<SavedRecipient[]>([]);
-  const [saveRecipientAfterTransfer, setSaveRecipientAfterTransfer] = React.useState(true);
-
-  const loadSavedRecipients = React.useCallback(async () => {
-    try {
-      const list = await getSavedRecipients();
-      setSavedRecipients(list);
-    } catch (err) {
-      console.warn('[Dashboard] Could not load saved recipients:', err);
-    }
-  }, []);
-
-  // Proactively load saved recipients when user profile is ready
-  React.useEffect(() => {
-    if (user?.uid) {
-      loadSavedRecipients();
-    }
-  }, [user?.uid, loadSavedRecipients]);
-
-  // Also refresh whenever transfer modal is opened
-  React.useEffect(() => {
-    if (showTransferModal) {
-      loadSavedRecipients();
-    }
-  }, [showTransferModal, loadSavedRecipients]);
 
   React.useEffect(() => {
     setCurrentBalance(user?.wallet_balance || user?.balance || 0);
@@ -899,14 +809,33 @@ function DashboardOverview({
     return () => window.removeEventListener('open-transfer-modal', handler);
   }, []);
 
+  // Listen for automatic wallet balance updates (e.g. Foreign Number deal completion auto-debit)
+  React.useEffect(() => {
+    const handler = (e: any) => {
+      if (typeof e?.detail?.balance === 'number') {
+        setCurrentBalance(e.detail.balance);
+      }
+      refreshBalance();
+    };
+    window.addEventListener('wallet-balance-updated', handler);
+    return () => window.removeEventListener('wallet-balance-updated', handler);
+  }, []);
+
   const refreshBalance = async () => {
+    try {
+      const snap = await fetchWalletSnapshot();
+      if (snap && typeof snap.balance === 'number') {
+        setCurrentBalance(snap.balance);
+        return;
+      }
+    } catch (_) {}
     const { data: { user: authUser } } = await supabase.auth.getUser();
     if (!authUser) return;
     const { data: profile } = await supabase
       .from('profiles')
       .select('wallet_balance')
       .eq('id', authUser.id)
-      .single();
+      .maybeSingle();
     if (profile) setCurrentBalance(profile.wallet_balance || 0);
   };
 
@@ -924,82 +853,24 @@ function DashboardOverview({
     return () => { supabase.removeChannel(channel); };
   }, [user?.uid, (user as any)?.id]);
 
-  // Missing Phone Modal state
-  const [showAddPhoneModal, setShowAddPhoneModal] = React.useState(false);
-  const [newPhoneNumber, setNewPhoneNumber] = React.useState('');
-  const [savingPhone, setSavingPhone] = React.useState(false);
-
-  const userPhone = (user as any)?.phone_number || (user as any)?.phoneNumber || '';
-
-  const handleSavePhoneNumber = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const normalized = normalizeNigerianPhone(newPhoneNumber);
-    if (!isValidNigerianPhone(normalized)) {
-      toast.error('Please enter a valid 11-digit Nigerian phone number.');
-      return;
-    }
-    setSavingPhone(true);
-    try {
-      const currentUserId = (user as any)?.id || user?.uid;
-      const { data: existing, error: checkError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone_number', normalized)
-        .neq('id', currentUserId)
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-      if (existing) {
-        toast.error('This phone number is already registered to another account.');
-        setSavingPhone(false);
-        return;
-      }
-
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .update({ phone_number: normalized })
-        .eq('id', currentUserId);
-
-      if (updateError) throw updateError;
-
-      (user as any).phone_number = normalized;
-      toast.success('Phone number added successfully!');
-      setShowAddPhoneModal(false);
-      setNewPhoneNumber('');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to save phone number');
-    } finally {
-      setSavingPhone(false);
-    }
-  };
-
   const handleLookupRecipient = async () => {
-    if (!userPhone) {
-      toast.error('Please add your phone number first before sending a transfer.');
-      setShowAddPhoneModal(true);
-      return;
-    }
-    const rawInput = transferUid.trim();
-    if (!rawInput) {
-      toast.error('Please enter recipient phone number');
-      return;
-    }
-    const normalized = normalizeNigerianPhone(rawInput);
-    if (!isValidNigerianPhone(normalized)) {
-      toast.error('Please enter a valid Nigerian phone number (11 digits or +234)');
-      return;
-    }
+    if (!transferUid.trim()) { toast.error('Please enter recipient details'); return; }
+    const amt = Number(transferAmount);
+    if (!amt || amt <= 0) { toast.error('Please enter a valid transfer amount'); return; }
     setTransferLoading(true);
     try {
-      const res = await lookupTransferRecipient(normalized);
-      if (!res?.recipient) {
-        toast.error('No NORODATA account uses this number.');
+      const q = transferUid.trim();
+      const { recipient } = await lookupTransferRecipient(q);
+      if (!recipient) { toast.error('User not found.'); setTransferLoading(false); return; }
+      if (recipient.id === (user as any).uid || recipient.id === (user as any).id) {
+        toast.error('Cannot transfer to yourself.');
+        setTransferLoading(false);
         return;
       }
-      setTransferRecipient(res.recipient);
+      setTransferRecipient(recipient);
       setTransferStep('confirm');
     } catch (err: any) {
-      toast.error(err.message || 'No NORODATA account uses this number.');
+      toast.error(err.message || 'Failed to find recipient');
     } finally {
       setTransferLoading(false);
     }
@@ -1007,51 +878,31 @@ function DashboardOverview({
 
   const handleConfirmTransfer = async () => {
     const amt = Number(transferAmount);
-    if (!amt || amt < 100) {
-      toast.error('Minimum transfer amount is ₦100');
-      return;
-    }
-    if (!transferRecipient?.id) {
-      toast.error('Please verify recipient first');
-      return;
-    }
-    if (!transferPin || transferPin.length !== 4) {
-      toast.error('Please enter your 4-digit transaction PIN');
-      return;
-    }
+    if (!amt || amt <= 0) { toast.error('Enter a valid amount'); return; }
+    if (!transferRecipient?.id) { toast.error('No recipient selected'); return; }
     setTransferLoading(true);
-    const transferKey = `txf_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     try {
-      const res = await executeWalletTransfer({
+      const result = await executeWalletTransfer({
         recipientId: transferRecipient.id,
         amount: amt,
-        transferKey,
         note: transferNote,
-        pin: transferPin,
       });
-      if (res.status === 'success') {
-        toast.success(`₦${amt.toLocaleString()} sent to ${transferRecipient.display_name}!`);
-        if (saveRecipientAfterTransfer && transferUid) {
-          try {
-            await addSavedRecipient(transferUid, transferRecipient.display_name);
-            await loadSavedRecipients();
-          } catch (saveErr: any) {
-            console.warn('[handleConfirmTransfer saveRecipient error]:', saveErr);
-            toast.error(saveErr.message || 'Could not save recipient for future transfers.');
-          }
+      if (result.status === 'success') {
+        toast.success(`₦${amt.toLocaleString()} sent to ${transferRecipient.full_name || 'recipient'}!`);
+        if (typeof result.newBalance === 'number') {
+          setCurrentBalance(result.newBalance);
         }
         setShowTransferModal(false);
         setTransferStep('input');
         setTransferUid('');
         setTransferAmount('');
         setTransferNote('');
-        setTransferPin('');
         setTransferRecipient(null);
         refreshBalance();
-      } else if (res.status === 'insufficient_funds') {
-        toast.error('Insufficient wallet balance to cover amount and ₦10 fee.');
+      } else if (result.status === 'insufficient_funds') {
+        toast.error(result.error || 'Insufficient balance.');
       } else {
-        toast.error(res.error || 'Transfer failed');
+        toast.error(result.error || 'Transfer failed');
       }
     } catch (err: any) {
       toast.error(err.message || 'Transfer failed');
@@ -1106,10 +957,6 @@ function DashboardOverview({
   }, []);
 
   React.useEffect(() => {
-    loadBachsVirtualAccount();
-  }, [loadBachsVirtualAccount]);
-
-  React.useEffect(() => {
     if (showFundModal) {
       loadBachsVirtualAccount();
     }
@@ -1125,7 +972,7 @@ function DashboardOverview({
     const chargeId = params.get('charge_id') || params.get('payment_id') || '';
 
     if (isCancelled) {
- toast('Bachs.io checkout was cancelled.', { icon: 'ℹ' });
+      toast('Bachs.io checkout was cancelled.', { icon: 'ℹ️' });
       const cleanUrl = window.location.pathname;
       window.history.replaceState({}, document.title, cleanUrl);
       return;
@@ -1182,8 +1029,8 @@ function DashboardOverview({
         body: JSON.stringify({
           amount: amt,
           email: user.email,
-          name: user.full_name || (user as any).fullName || user.name || 'Customer',
-          phone: (user as any).phone_number || (user as any).phoneNumber || '',
+          name: user.fullName || 'Customer',
+          phone: (user as any).phone_number || user.phoneNumber || '',
           userId: (user as any).id || user.uid,
           redirectUrl: window.location.origin,
         }),
@@ -1205,15 +1052,15 @@ function DashboardOverview({
 
   // Quick service grid
   const quickServices = [
- { id: 'marketplace', icon: '', label: 'Marketplace', sub: 'Numbers & accounts', color: '#EAF8ED' },
- { id: 'buy-data', icon: '', label: 'Buy data', sub: 'From ₦50', color: '#E8F0E8' },
- { id: 'buy-airtime', icon: '', label: 'Buy airtime', sub: 'All networks', color: '#E8ECFF' },
- { id: 'electricity', icon: '', label: 'Pay electricity', sub: 'Instant delivery', color: '#FFF4E0' },
- { id: 'cable', icon: '', label: 'Renew cable TV', sub: 'Keep watching', color: '#F0E8FF' },
- { id: 'betting', icon: '', label: 'Fund betting', sub: 'Quick top-up', color: '#FFF0E8' },
- { id: 'bills', icon: '', label: 'Pay a bill', sub: 'More services', color: '#E8F4FF' },
+    { id: 'marketplace', icon: '🛍️', label: 'Marketplace', sub: 'Numbers & accounts', color: '#EAF8ED' },
+    { id: 'buy-data', icon: '📶', label: 'Buy data', sub: 'From ₦50', color: '#E8F0E8' },
+    { id: 'buy-airtime', icon: '⚡', label: 'Buy airtime', sub: 'All networks', color: '#E8ECFF' },
+    { id: 'electricity', icon: '🔆', label: 'Pay electricity', sub: 'Instant delivery', color: '#FFF4E0' },
+    { id: 'cable', icon: '📺', label: 'Renew cable TV', sub: 'Keep watching', color: '#F0E8FF' },
+    { id: 'betting', icon: '🎯', label: 'Fund betting', sub: 'Quick top-up', color: '#FFF0E8' },
+    { id: 'bills', icon: '📋', label: 'Pay a bill', sub: 'More services', color: '#E8F4FF' },
     { id: 'history', icon: '↗', label: 'View history', sub: 'Receipts & status', color: '#F4F4F4' },
- { id: 'referrals', icon: '', label: 'Refer & earn', sub: 'Get your link', color: '#E8F5E8' },
+    { id: 'referrals', icon: '🌿', label: 'Refer & earn', sub: 'Get your link', color: '#E8F5E8' },
   ];
 
   // Compute spend this month from transactions
@@ -1224,98 +1071,8 @@ function DashboardOverview({
     .filter((tx) => tx.type !== 'funding' && new Date(tx.createdAt) >= monthStart)
     .reduce((sum, tx) => sum + (tx.amount || 0), 0);
 
-  // Dynamic spend over the last 7 days from transactions
-  const last7DaysSpend = React.useMemo(() => {
-    const now = new Date();
-    const days = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(now);
-      d.setDate(d.getDate() - (6 - i));
-      d.setHours(0, 0, 0, 0);
-      return d;
-    });
-    const totals = days.map((dayDate) => {
-      const nextDay = new Date(dayDate);
-      nextDay.setDate(nextDay.getDate() + 1);
-      return transactions
-        .filter((tx) => {
-          if (tx.type === 'funding') return false;
-          const txDate = new Date(tx.createdAt);
-          return txDate >= dayDate && txDate < nextDay;
-        })
-        .reduce((sum, tx) => sum + (tx.amount || 0), 0);
-    });
-    const maxSpend = Math.max(...totals, 1);
-    return totals.map((val) => Math.max(15, Math.round((val / maxSpend) * 100)));
-  }, [transactions]);
-
   return (
     <div className="space-y-5 max-w-2xl mx-auto md:max-w-none">
-
-      {/* ── Dashboard Greeting & Verification Status ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#132613] text-[#B5D430] border border-[#B5D430]/30 inline-flex items-center gap-1.5 shadow-sm">
-              <Sparkles size={11} className="text-[#B5D430]" />
-              {user.role === 'admin' ? 'Super Admin' : user.role === 'reseller' ? 'Wholesale Reseller' : 'Verified Subscriber'}
-            </span>
-            <span className="text-xs text-gray-500 font-semibold">Tier 1 Account</span>
-          </div>
-          <h2 className="text-2xl md:text-3xl font-bold text-gray-900 tracking-tight">
- Welcome back, {user.full_name?.split(' ')[0] || (user as any)?.name?.split(' ')[0] || 'Subscriber'} 
-          </h2>
-        </div>
-      </div>
-
-      {/* ── Live Telco Network Health Indicator Ticker ── */}
-      <div className="bg-white rounded-2xl p-3.5 border border-gray-200/80 shadow-sm flex items-center gap-3 overflow-x-auto text-xs no-scrollbar">
-        <div className="flex items-center gap-1.5 shrink-0 font-bold text-gray-800">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Telco Health:</span>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 text-amber-950 font-bold border border-amber-200">
-            <span className="w-2 h-2 rounded-full bg-amber-400" />
- MTN: 99.9% 
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 text-rose-950 font-bold border border-rose-200">
-            <span className="w-2 h-2 rounded-full bg-rose-500" />
- Airtel: Fast 
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-950 font-bold border border-emerald-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
- Glo: Active 
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-lime-50 text-lime-950 font-bold border border-lime-300">
-            <span className="w-2 h-2 rounded-full bg-lime-600" />
- 9mobile: Active 
-          </span>
-        </div>
-        <span className="ml-auto text-[11px] text-gray-400 font-medium shrink-0 hidden sm:inline">
-          Live Status
-        </span>
-      </div>
-
-      {/* ── Missing Phone Banner (ITEM 3) ── */}
-      {(!user?.phone_number && !(user as any)?.phoneNumber) && (
-        <div className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 shrink-0">
-              <Phone size={20} />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-amber-900">Add your phone number to enable wallet transfers</p>
-              <p className="text-xs text-amber-700">A Nigerian phone number is required on your profile before sending wallet funds to other users.</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setShowAddPhoneModal(true)}
-            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition shadow-sm shrink-0 cursor-pointer"
-          >
-            Add Phone Number
-          </button>
-        </div>
-      )}
 
       {/* ── Wallet card ───────────────────────────────────────────── */}
       <div
@@ -1336,15 +1093,14 @@ function DashboardOverview({
           {/* Label row */}
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold " style={{ color: '#8FB88F' }}>
+              <span className="text-xs font-bold tracking-widest uppercase" style={{ color: '#8FB88F' }}>
                 AVAILABLE WALLET BALANCE
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
             </div>
             <button
-              onClick={toggleHideBalance}
-              title={hideBalance ? "Show balance" : "Hide balance"}
-              className="w-8 h-8 rounded-lg flex items-center justify-center transition-all cursor-pointer"
+              onClick={() => setHideBalance(!hideBalance)}
+              className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
               style={{ backgroundColor: 'rgba(255,255,255,0.08)' }}
             >
               {hideBalance ? <EyeOff size={14} className="text-white" /> : <Eye size={14} className="text-white" />}
@@ -1353,7 +1109,7 @@ function DashboardOverview({
 
           {/* Balance */}
           <div className="mb-1">
-            <span className="text-4xl md:text-5xl font-bold text-white tracking-tight font-mono">
+            <span className="text-4xl md:text-5xl font-black text-white tracking-tight font-mono">
               {hideBalance ? '••••••' : formatCurrency(currentBalance)}
             </span>
             {isUpdating && <span className="text-xs text-green-400 ml-2 animate-pulse">Syncing…</span>}
@@ -1366,13 +1122,13 @@ function DashboardOverview({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs mb-0.5" style={{ color: '#8FB88F' }}>This month</p>
-              <p className="text-sm font-semibold" style={{ color: '#B5D430' }}>
+              <p className="text-sm font-bold" style={{ color: '#B5D430' }}>
                 +{formatCurrency(spendThisMonth > 0 ? spendThisMonth : 0)} funded
               </p>
             </div>
             <button
               onClick={() => setShowFundModal(true)}
-              className="px-5 py-2.5 rounded-2xl text-sm font-bold transition-all hover:brightness-110 cursor-pointer"
+              className="px-5 py-2.5 rounded-2xl text-sm font-bold transition-all hover:brightness-110 active:scale-95"
               style={{ backgroundColor: '#B5D430', color: '#132613' }}
             >
               Deposit money →
@@ -1381,127 +1137,22 @@ function DashboardOverview({
         </div>
       </div>
 
-      {/* ── 1-Tap Dedicated Virtual Account Card ── */}
-      {bachsVirtualAccount ? (
-        <div
-          className="rounded-3xl p-5 border shadow-lg relative overflow-hidden transition-all hover:shadow-xl"
-          style={{ backgroundColor: '#132613', borderColor: 'rgba(181, 212, 48, 0.25)' }}
-        >
-          <div className="absolute -top-12 -right-12 w-36 h-36 rounded-full bg-[#B5D430]/10 blur-2xl pointer-events-none" />
-
-          <div className="relative z-10 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[11px] font-bold text-[#B5D430]">
-                  1-Tap Dedicated Virtual Account
-                </span>
-              </div>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-white/10 text-white/90">
-                {bachsVirtualAccount.status || 'Active'}
-              </span>
-            </div>
-
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-white/70 mb-0.5">
-                  {bachsVirtualAccount.bank_name || 'Bank Transfer'}
-                </p>
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl md:text-3xl font-bold font-mono tracking-wider text-white">
-                    {bachsVirtualAccount.account_number}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(bachsVirtualAccount.account_number);
-                      setCopiedAccount(true);
-                      toast.success('Virtual account copied!');
-                      setTimeout(() => setCopiedAccount(false), 2000);
-                    }}
-                    className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
-                    style={{
-                      backgroundColor: copiedAccount ? '#B5D430' : 'rgba(255,255,255,0.15)',
-                      color: copiedAccount ? '#132613' : '#FFFFFF',
-                    }}
-                  >
-                    {copiedAccount ? (
-                      <>
-                        <CheckCircle2 size={13} />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={13} />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                {bachsVirtualAccount.account_name && (
-                  <p className="text-xs text-white/80 font-medium mt-1">
-                    {bachsVirtualAccount.account_name}
-                  </p>
-                )}
-              </div>
-
-              <div className="sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0 border-white/10">
-                <p className="text-[11px] text-[#8FB88F]">Auto-credited in &lt; 60s</p>
-                <button
-                  type="button"
-                  onClick={() => setShowFundModal(true)}
-                  className="mt-1 text-xs font-bold text-[#B5D430] hover:underline flex items-center gap-1 sm:justify-end cursor-pointer"
-                >
-                  <span>More deposit options</span>
-                  <ChevronRight size={13} />
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-white/10 rounded-xl p-2.5 border border-white/15 space-y-1">
-              <p className="text-[11px] text-emerald-100 font-semibold leading-relaxed">
- <strong>Transfer Tip:</strong> Include your email (<code>{user.email}</code>) or registered phone in the transfer narration for 100% automated instant wallet credit.
-              </p>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="bg-surface-muted border border-emerald-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-800 shrink-0 font-semibold">
- 
-            </div>
-            <div>
-              <p className="text-sm font-bold text-emerald-950">Automated Instant Top-up</p>
-              <p className="text-xs text-emerald-700">Fund your wallet automatically via Card or Bank Transfer on Bachs.io.</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setShowFundModal(true)}
-            className="px-4 py-2 bg-[#132613] hover:bg-[#1a381a] text-[#B5D430] text-xs font-bold rounded-xl transition shadow-sm shrink-0 cursor-pointer"
-          >
-            Deposit Funds Now →
-          </button>
-        </div>
-      )}
-
       {/* ── Spend + Month summary row ─────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Spend card */}
         <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm">
-          <p className="text-xs font-bold text-gray-400 mb-1">SPEND THIS MONTH</p>
+          <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">SPEND THIS MONTH</p>
           <div className="flex items-center gap-3 mb-4">
-            <span className="text-2xl font-bold text-gray-900">{formatCurrency(spendThisMonth)}</span>
+            <span className="text-2xl font-black text-gray-900">{formatCurrency(spendThisMonth)}</span>
             <span className="text-xs font-semibold text-green-700 bg-green-100 px-2 py-0.5 rounded-full">Live</span>
           </div>
-          {/* Dynamic 7-day mini bar chart */}
+          {/* Mini bar chart */}
           <div className="flex items-end gap-1.5 h-10">
-            {last7DaysSpend.map((h, i) => (
+            {[35, 55, 80, 45, 70, 100, 75].map((h, i) => (
               <div
                 key={i}
-                style={{ height: `${h}%`, backgroundColor: i === 6 ? '#3B7A3B' : '#D4E8D4' }}
-                className="flex-1 rounded-t transition-all duration-300"
-                title={`Day ${i + 1}`}
+                style={{ height: `${h}%`, backgroundColor: i === 5 ? '#3B7A3B' : '#D4E8D4' }}
+                className="flex-1 rounded-t"
               />
             ))}
           </div>
@@ -1510,14 +1161,14 @@ function DashboardOverview({
         {/* Month in NORODATA */}
         <div className="bg-green-50 rounded-2xl p-5 border border-green-100 flex flex-col justify-between">
           <div>
-            <p className="text-xs font-bold text-gray-900 mb-1">YOUR MONTH IN NORODATA</p>
+            <p className="text-xs font-black text-gray-900 uppercase tracking-widest mb-1">YOUR MONTH IN NORODATA</p>
             <p className="text-sm text-gray-600 font-medium mt-1">
               {transactions.length} successful transactions. Every action updates your wallet and ledger.
             </p>
           </div>
           <button
             onClick={() => setTab('history')}
-            className="mt-3 text-xs font-bold self-end cursor-pointer"
+            className="mt-3 text-xs font-bold self-end"
             style={{ color: '#3B7A3B' }}
           >
             See your activity →
@@ -1525,42 +1176,15 @@ function DashboardOverview({
         </div>
       </div>
 
-      {/* ── Trending in Marketplace Hot Deals Banner ── */}
-      <div className="relative rounded-2xl p-4 bg-brand-900 text-white border border-[#B5D430]/20 shadow-md overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1 relative z-10">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#B5D430] text-[#132613]">
- Trending Now 
-            </span>
-            <span className="text-xs text-emerald-200 font-semibold">Foreign Numbers & eSIM Desk</span>
-          </div>
-          <p className="text-sm font-bold text-white">
-            USA (+1), UK (+44) & Canada Numbers for WhatsApp & Telegram verification
-          </p>
-          <p className="text-xs text-white/70">
-            Instant automated OTP delivery · 100% verified non-VoIP routes
-          </p>
-        </div>
-        <button
-          onClick={() => setTab('marketplace')}
-          className="relative z-10 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
-          style={{ backgroundColor: '#B5D430', color: '#132613' }}
-        >
-          <span>Explore Marketplace</span>
-          <ArrowUpRight size={14} />
-        </button>
-        <div className="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-[#B5D430]/10 blur-xl pointer-events-none" />
-      </div>
-
       {/* ── Quick actions grid ────────────────────────────────────── */}
       <div>
-        <h2 className="text-lg font-bold text-gray-900 mb-3">Start something</h2>
+        <h2 className="text-lg font-black text-gray-900 mb-3">Start something</h2>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {quickServices.map((svc) => (
             <button
               key={svc.id}
               onClick={() => setTab(svc.id)}
-              className="bg-white hover:bg-gray-50 rounded-2xl p-4 border border-gray-100 shadow-sm text-left transition-all hover:-translate-y-0.5 hover:shadow-md group"
+              className="bg-white hover:bg-gray-50 rounded-2xl p-4 border border-gray-100 shadow-sm text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 group"
             >
               <div
                 className="w-10 h-10 rounded-xl flex items-center justify-center mb-3 text-lg"
@@ -1596,21 +1220,21 @@ function DashboardOverview({
                   <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ backgroundColor: '#E8F5E8' }}>
                     <Wallet size={18} style={{ color: '#3B7A3B' }} />
                   </div>
-                  <h4 className="font-bold text-gray-900 text-lg">Deposit Funds</h4>
+                  <h4 className="font-black text-gray-900 text-lg">Deposit Funds</h4>
                 </div>
                 <button onClick={() => setShowFundModal(false)} className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 text-gray-500">
                   <X size={16} />
                 </button>
               </div>
 
-              {/* Tabs: Bachs Payment & Manual Payment */}
+              {/* Tabs: Bachs Payment & Manual Payment only */}
               <div className="flex p-1.5 mx-4 mt-4 bg-gray-100 rounded-2xl gap-1">
                 {(['gateway', 'manual'] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => setFundingTab(t)}
                     className={cn(
-                      'flex-1 py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer',
+                      'flex-1 py-2.5 px-3 text-xs font-black rounded-xl transition-all flex items-center justify-center gap-1.5',
                       fundingTab === t
                         ? 'bg-white shadow-sm text-gray-900 border border-gray-200/60'
                         : 'text-gray-500 hover:text-gray-800'
@@ -1636,9 +1260,9 @@ function DashboardOverview({
                   <form onSubmit={handleBachsFundSubmit} className="space-y-4">
                     <div className="rounded-2xl p-4 bg-emerald-50/70 border border-emerald-200 space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-950 ">Bachs.io Payment Gateway</span>
+                        <span className="text-xs font-black text-emerald-950 uppercase tracking-wider">Bachs.io Payment Gateway</span>
                         <span className={cn(
-                          "text-[10px] font-bold px-2 py-0.5 rounded-full ",
+                          "text-[10px] font-bold px-2 py-0.5 rounded-full uppercase",
                           bachsConfigStatus?.configured ? "bg-emerald-200 text-emerald-900" : "bg-amber-200 text-amber-900"
                         )}>
                           {!bachsConfigStatus ? "Connecting..." : !bachsConfigStatus.configured ? "Key Pending" : bachsConfigStatus.mode === 'sandbox' ? 'Sandbox' : 'Live NGN'}
@@ -1649,7 +1273,7 @@ function DashboardOverview({
                       </p>
                       {bachsConfigStatus && !bachsConfigStatus.configured && (
                         <p className="text-[11px] text-amber-800 bg-amber-100/80 rounded-lg p-2 font-medium">
- Bachs.io secret key is not set yet. Please paste your <code>sk_live_...</code> or <code>sk_sandbox_...</code> in the Admin Panel (Bachs.io Gateway tab) or your Vercel Environment Variables.
+                          ⚠️ Bachs.io secret key is not set yet. Please paste your <code>sk_live_...</code> or <code>sk_sandbox_...</code> in the Admin Panel (Bachs.io Gateway tab) or your Vercel Environment Variables.
                         </p>
                       )}
                     </div>
@@ -1658,17 +1282,17 @@ function DashboardOverview({
                     {bachsVirtualAccount && (
                       <div className="bg-emerald-900 text-white rounded-xl p-4 space-y-2 border border-emerald-700">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold text-emerald-300">
- Instant Automated Virtual Account (Bachs.io)
+                          <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                            ⚡ Instant Automated Virtual Account (Bachs.io)
                           </span>
-                          <span className="text-[10px] bg-emerald-700 text-emerald-100 px-2 py-0.5 rounded-full font-bold ">
+                          <span className="text-[10px] bg-emerald-700 text-emerald-100 px-2 py-0.5 rounded-full font-bold uppercase">
                             {bachsVirtualAccount.status}
                           </span>
                         </div>
                         <div className="flex items-center justify-between pt-1">
                           <div>
                             <p className="text-xs text-emerald-200">{bachsVirtualAccount.bank_name}</p>
-                            <p className="font-mono text-lg font-bold tracking-wider">{bachsVirtualAccount.account_number}</p>
+                            <p className="font-mono text-lg font-black tracking-wider">{bachsVirtualAccount.account_number}</p>
                             {bachsVirtualAccount.account_name && (
                               <p className="text-xs text-emerald-100 font-semibold">{bachsVirtualAccount.account_name}</p>
                             )}
@@ -1679,40 +1303,19 @@ function DashboardOverview({
                               navigator.clipboard.writeText(bachsVirtualAccount.account_number);
                               toast.success('Bachs Virtual Account copied!');
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-bold transition cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-xs font-bold transition"
                           >
                             Copy
                           </button>
                         </div>
-                        <div className="bg-emerald-950/70 rounded-xl p-2.5 border border-emerald-500/30 space-y-2">
-                          <p className="text-[11px] text-emerald-100 font-semibold leading-relaxed">
- <strong>Auto-Credit Instructions:</strong> Transfer from OPay, PalmPay, Kuda, or any Nigerian bank app. Paste your registered email into the transfer narration/remark:
-                          </p>
-                          <div className="flex items-center justify-between bg-emerald-900/60 rounded-lg px-3 py-1.5 border border-emerald-500/40">
-                            <div className="truncate mr-2">
-                              <span className="text-[9px] text-emerald-300 font-bold block">Your Narration / Remark</span>
-                              <span className="font-mono text-xs font-bold text-white truncate block">{user.email}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard.writeText(user.email);
-                                toast.success('Narration (Email) copied! Paste this in your bank remark.');
-                              }}
-                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold text-white shrink-0 cursor-pointer"
-                            >
-                              Copy Remark
-                            </button>
-                          </div>
-                          <p className="text-[10px] text-emerald-300/80">
- Funds are credited automatically within 60 seconds with zero manual approval.
-                          </p>
-                        </div>
+                        <p className="text-[11px] text-emerald-200/90">
+                          Include your email ({user?.email}) in the transfer narration for automatic instant wallet credit.
+                        </p>
                       </div>
                     )}
 
                     <div>
-                      <label className="text-xs font-bold text-gray-400 block mb-2">Amount (₦)</label>
+                      <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-2">Amount (₦)</label>
                       <input
                         type="number" required min={100} value={opayAmount}
                         onChange={(e) => setOpayAmount(e.target.value.replace(/\D/g, ''))}
@@ -1725,84 +1328,47 @@ function DashboardOverview({
                             key={preset}
                             type="button"
                             onClick={() => setOpayAmount(preset)}
-                            className="flex-1 py-1.5 text-xs font-bold rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 transition cursor-pointer"
+                            className="flex-1 py-1.5 text-xs font-bold rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 transition"
                           >
                             ₦{Number(preset).toLocaleString()}
                           </button>
                         ))}
                       </div>
                     </div>
-
-                    {/* ITEM 1: FEE BREAKDOWN */}
-                    {(() => {
-                      const num = Number(opayAmount) || 0;
-                      if (num < 100) return null;
-                      try {
-                        const feeBreakdown = calculateFundingFee(num);
-                        const noroMargin = Number(feeBreakdown.norodataFee ?? feeBreakdown.margin ?? (num >= 5000 ? 50 : 30));
-                        const gwFee = Number(feeBreakdown.gatewayFee ?? 0);
-                        const tot = Number(feeBreakdown.totalCharged ?? (num + noroMargin + gwFee));
-                        return (
-                          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 space-y-2 text-xs">
-                            <div className="flex justify-between text-gray-600">
-                              <span>Amount</span>
-                              <span className="font-semibold">₦{Number(feeBreakdown.amount || num).toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between text-gray-600">
-                              <span>NORODATA fee</span>
-                              <span className="font-semibold">₦{noroMargin.toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between text-gray-600">
-                              <span>Gateway fee</span>
-                              <span className="font-semibold">₦{gwFee.toLocaleString()}</span>
-                            </div>
-                            <div className="flex justify-between text-sm font-bold text-gray-900 border-t pt-2 border-gray-200">
-                              <span>Total</span>
-                              <span style={{ color: '#3B7A3B' }}>₦{tot.toLocaleString()}</span>
-                            </div>
-                          </div>
-                        );
-                      } catch (_) {
-                        return null;
-                      }
-                    })()}
-
                     <button
                       type="submit"
                       disabled={fwLoading || !opayAmount || Number(opayAmount) < 100}
-                      className="w-full text-white font-bold rounded-xl py-3.5 transition-all disabled:opacity-50 cursor-pointer"
+                      className="w-full text-white font-bold rounded-xl py-3.5 transition-all disabled:opacity-50 cursor-pointer shadow-lg hover:shadow-xl"
                       style={{ backgroundColor: '#3B7A3B' }}
                     >
-                      {fwLoading
-                        ? 'Initializing Bachs.io Checkout…'
-                        : `Pay ₦${(Number(opayAmount) >= 100 ? (calculateFundingFee(Number(opayAmount)).totalCharged || Number(opayAmount)) : Number(opayAmount || 0)).toLocaleString()} via Bachs.io`}
+                      {fwLoading ? 'Initializing Bachs.io Checkout…' : `Pay ₦${Number(opayAmount || 0).toLocaleString()} via Bachs.io`}
                     </button>
                   </form>
                 )}
 
                 {fundingTab === 'manual' && (
                   <div className="space-y-4">
-                    {/* Manual Bank Details Card */}
+                    {/* Bank Details Card */}
                     <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 space-y-3">
                       <div className="flex items-center gap-2.5">
                         <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-800 flex items-center justify-center font-bold text-sm">
- 
+                          🏦
                         </div>
                         <div>
-                          <p className="text-xs font-bold text-amber-950 ">Manual Deposit Account</p>
+                          <p className="text-xs font-black text-amber-950 uppercase tracking-wider">Manual Deposit Account</p>
                           <p className="text-[11px] text-amber-800">Transfer directly to our verified OPay business account</p>
                         </div>
                       </div>
 
                       <div className="bg-white rounded-xl p-3 space-y-2.5 border border-amber-100 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-gray-400 font-bold text-[10px]">Bank</span>
-                          <span className="font-bold text-gray-900">OPay</span>
+                          <span className="text-gray-400 font-bold uppercase text-[10px]">Bank</span>
+                          <span className="font-extrabold text-gray-900">OPay</span>
                         </div>
                         <div className="flex items-center justify-between border-t border-gray-50 pt-2">
-                          <span className="text-gray-400 font-bold text-[10px]">Account No.</span>
+                          <span className="text-gray-400 font-bold uppercase text-[10px]">Account No.</span>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-gray-900 text-sm">8143889102</span>
+                            <span className="font-mono font-black text-gray-900 text-sm">8143889102</span>
                             <button
                               type="button"
                               onClick={() => {
@@ -1811,56 +1377,83 @@ function DashboardOverview({
                                 toast.success('Account number copied!');
                                 setTimeout(() => setCopiedAccount(false), 2000);
                               }}
-                              className="text-[10px] px-2 py-0.5 rounded font-bold transition-all bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                              className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 transition"
                             >
- {copiedAccount ? ' Copied' : 'Copy'}
+                              {copiedAccount ? 'Copied ✓' : 'Copy'}
                             </button>
                           </div>
                         </div>
                         <div className="flex items-center justify-between border-t border-gray-50 pt-2">
-                          <span className="text-gray-400 font-bold text-[10px]">Account Name</span>
-                          <span className="font-bold text-gray-800 text-[11px]">Ibrahim Faruq OLAMILEKAN</span>
+                          <span className="text-gray-400 font-bold uppercase text-[10px]">Account Name</span>
+                          <span className="font-bold text-gray-900 text-right">Ibrahim Faruq OLAMILEKAN</span>
                         </div>
-                      </div>
-
-                      <div className="text-[11px] text-amber-900/80 bg-white/60 rounded-xl p-2.5 space-y-1">
-                        <p className="font-semibold">Instructions:</p>
-                        <ol className="list-decimal list-inside space-y-0.5">
-                          <li>Transfer to the OPay account above</li>
-                          <li>Take a screenshot of payment receipt</li>
-                          <li>Click below to notify admin on WhatsApp</li>
-                        </ol>
                       </div>
                     </div>
 
+                    {/* Amount Transferred */}
                     <div>
-                      <label className="text-xs font-bold text-gray-400 block mb-2">Amount Transferred (₦)</label>
+                      <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-2">Amount Transferred (₦)</label>
                       <input
-                        type="number" value={manualAmount}
+                        type="number"
+                        value={manualAmount}
                         onChange={(e) => setManualAmount(e.target.value.replace(/\D/g, ''))}
                         placeholder="e.g. 5000"
                         className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 font-bold text-gray-900 focus:outline-none focus:border-green-500 text-lg"
                       />
+                      <div className="flex gap-2 mt-2">
+                        {['1000', '2000', '5000', '10000'].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setManualAmount(preset)}
+                            className="flex-1 py-1.5 text-xs font-bold rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 transition"
+                          >
+                            ₦{Number(preset).toLocaleString()}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    {/* WhatsApp Admin Confirmation Button */}
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-bold text-gray-500 ">Send Proof to Admin</p>
-                      {ADMIN_CONTACTS.map((admin) => (
-                        <a
-                          key={admin.number}
-                          href={`https://wa.me/${admin.number}?text=Hello%20NORODATA%20Admin,%20I%20have%20sent%20a%20manual%20transfer%20of%20₦${manualAmount || '0'}%20to%20OPay%208143889102.%20My%20email%20is%20${encodeURIComponent(user.email || '')}.%20Please%20find%20attached%20payment%20proof.`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110"
-                          style={{ backgroundColor: '#25D366' }}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="white">
-                            <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.457L0 24zm6.59-4.846c1.6.95 3.182 1.449 4.825 1.451 5.436 0 9.86-4.37 9.864-9.799.002-2.63-1.023-5.101-2.885-6.97C16.528 2.016 14.1 1.01 11.999 1.01c-5.443 0-9.866 4.372-9.87 9.802 0 1.706.469 3.374 1.357 4.886l-.991 3.62 3.76-.98zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/>
-                          </svg>
-                          WhatsApp — {admin.label}
-                        </a>
-                      ))}
+                    {/* Sender Name / Narration (optional) */}
+                    <div>
+                      <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-2">Sender Name or Bank (Optional)</label>
+                      <input
+                        type="text"
+                        value={manualSenderName}
+                        onChange={(e) => setManualSenderName(e.target.value)}
+                        placeholder="e.g. John Doe (Access Bank)"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 font-medium text-gray-900 focus:outline-none focus:border-green-500 text-sm"
+                      />
+                    </div>
+
+                    {/* Send Proof to Admin on WhatsApp */}
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Send Payment Proof to Admin</p>
+                      {ADMIN_CONTACTS.map((admin) => {
+                        const amtStr = manualAmount ? `₦${Number(manualAmount).toLocaleString()}` : 'money';
+                        const senderPart = manualSenderName.trim() ? ` (Sender: ${manualSenderName.trim()})` : '';
+                        const waMsg = encodeURIComponent(
+                          `Hello ${admin.label}, I have sent ${amtStr} to your OPay account 8143889102 for my NORODATA wallet (${user?.email || (user as any)?.name || 'User'})${senderPart}. Please find attached my proof of payment.`
+                        );
+                        return (
+                          <a
+                            key={admin.number}
+                            href={`https://wa.me/${admin.number}?text=${waMsg}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-white text-xs font-bold transition-all hover:brightness-110 active:scale-95"
+                            style={{ backgroundColor: '#25D366' }}
+                          >
+                            <span className="flex items-center gap-2">
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="white">
+                                <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.457L0 24zm6.59-4.846c1.6.95 3.182 1.449 4.825 1.451 5.436 0 9.86-4.37 9.864-9.799.002-2.63-1.023-5.101-2.885-6.97C16.528 2.016 14.1 1.01 11.999 1.01c-5.443 0-9.866 4.372-9.87 9.802 0 1.706.469 3.374 1.357 4.886l-.991 3.62 3.76-.98zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/>
+                              </svg>
+                              Message {admin.label}
+                            </span>
+                            <span className="font-mono text-[11px] opacity-90">+{admin.number}</span>
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1870,13 +1463,13 @@ function DashboardOverview({
         )}
       </AnimatePresence>
 
-      {/* ── Transfer Modal (ITEM 3) ────────────────────────────────── */}
+      {/* ── Transfer Modal ────────────────────────────────────────── */}
       <AnimatePresence>
         {showTransferModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => { setShowTransferModal(false); setTransferStep('input'); setTransferPin(''); }}
+              onClick={() => { setShowTransferModal(false); setTransferStep('input'); }}
               className="absolute inset-0 bg-black/30 backdrop-blur-sm"
             />
             <motion.div
@@ -1885,79 +1478,75 @@ function DashboardOverview({
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="font-bold text-gray-900 text-xl">Send Money</h4>
-                  <p className="text-xs text-gray-400 mt-0.5">Wallet-to-wallet transfer by phone number</p>
+                  <h4 className="font-black text-gray-900 text-xl">Send Money</h4>
+                  <p className="text-xs text-gray-400 mt-0.5">Wallet-to-wallet transfer via Transfer ID</p>
                 </div>
-                <button onClick={() => { setShowTransferModal(false); setTransferStep('input'); setTransferPin(''); }} className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 text-gray-500 cursor-pointer">
+                <button onClick={() => { setShowTransferModal(false); setTransferStep('input'); }} className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 text-gray-500">
                   <X size={16} />
                 </button>
               </div>
 
               {transferStep === 'input' && (
-                <div className="space-y-4">
-                  {savedRecipients.length > 0 && (
-                    <div>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <label className="text-xs font-bold text-gray-500">Saved Recipients</label>
-                        <span className="text-[10px] text-green-700 font-semibold">{savedRecipients.length} saved</span>
-                      </div>
-                      <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-                        {savedRecipients.map((rec) => (
-                          <button
-                            key={rec.id}
-                            type="button"
-                            onClick={() => {
-                              setTransferUid(rec.phone);
-                            }}
-                            className={cn(
-                              "px-3 py-1.5 rounded-xl text-xs font-bold border transition-all shrink-0 flex items-center gap-1.5",
-                              transferUid === rec.phone
-                                ? "bg-green-100 border-green-600 text-green-900"
-                                : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100"
-                            )}
-                          >
-                            <span>{rec.display_name}</span>
-                            <span className="text-[10px] text-gray-400 font-normal">({formatLocalPhone(rec.phone)})</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
+                <div className="space-y-5">
+                  {/* Transfer ID field — primary / most prominent */}
                   <div>
-                    <label className="text-xs font-bold text-gray-900 block mb-1.5">Recipient Phone Number</label>
-                    <input
-                      type="tel"
-                      value={transferUid}
-                      onChange={(e) => setTransferUid(e.target.value)}
-                      placeholder="e.g. 08012345678 or +234..."
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3.5 font-bold text-gray-900 focus:outline-none focus:border-green-500 transition-all placeholder:font-normal placeholder:text-sm"
-                    />
-                    <p className="text-xs text-gray-400 mt-1.5">
-                      Enter the recipient's registered Nigerian phone number.
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-black text-gray-900 uppercase tracking-wider">Recipient Transfer ID</label>
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: '#E8F0E8', color: '#3B7A3B' }}>
+                        same as referral code
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={transferUid}
+                        onChange={(e) => setTransferUid(e.target.value)}
+                        placeholder="e.g. NORODATA-AB12C"
+                        className="w-full bg-gray-50 border-2 rounded-xl px-4 py-4 font-mono font-black text-gray-900 text-lg focus:outline-none transition-all uppercase tracking-wider placeholder:normal-case placeholder:font-normal placeholder:text-sm placeholder:tracking-normal"
+                        style={{ borderColor: transferUid ? '#3B7A3B' : '#E5E7EB' }}
+                      />
+                    </div>
+                    <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                      Ask the recipient to share their Transfer ID. They can find it on their dashboard under <strong>Refer & earn</strong> — it looks like <span className="font-mono bg-gray-100 px-1 py-0.5 rounded text-xs">NORODATA-XXXXX</span>.
                     </p>
                   </div>
 
+                  {/* Your own Transfer ID for easy sharing */}
+                  {(() => {
+                    const myTransferId = user.referralCode || `NORODATA-${String(user.uid || (user as any).id || '').replace(/-/g, '').substring(0, 6).toUpperCase()}`;
+                    return (
+                      <div className="rounded-xl p-4 flex items-center justify-between" style={{ backgroundColor: '#F0F5F0', border: '1px solid #D0E4D0' }}>
+                        <div>
+                          <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Your Transfer ID</p>
+                          <p className="font-mono font-black text-gray-900 mt-0.5">{myTransferId}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { navigator.clipboard.writeText(myTransferId); toast.success('Your Transfer ID copied!'); }}
+                          className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg transition-all"
+                          style={{ backgroundColor: '#3B7A3B', color: '#fff' }}
+                        >
+                          <Copy size={12} /> Copy mine
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Amount */}
                   <div>
-                    <label className="text-xs font-bold text-gray-400 block mb-1.5">Amount (₦)</label>
+                    <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">Amount (₦)</label>
                     <input
                       type="number"
-                      min={100}
                       value={transferAmount}
                       onChange={(e) => setTransferAmount(e.target.value)}
-                      placeholder="Min ₦100"
+                      placeholder="0.00"
                       className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 font-bold text-gray-900 text-lg focus:outline-none focus:border-green-500 transition-all"
                     />
-                    <div className="flex justify-between items-center mt-1.5 text-xs text-gray-500">
-                      <span>Minimum transfer: ₦100</span>
-                      <span className="font-semibold text-gray-700">Fee: ₦10</span>
-                    </div>
                   </div>
 
                   {/* Note */}
                   <div>
-                    <label className="text-xs font-bold text-gray-400 block mb-1.5">Note (optional)</label>
+                    <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">Note (optional)</label>
                     <input
                       type="text"
                       value={transferNote}
@@ -1967,23 +1556,13 @@ function DashboardOverview({
                     />
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={saveRecipientAfterTransfer}
-                      onChange={(e) => setSaveRecipientAfterTransfer(e.target.checked)}
-                      className="rounded text-green-700 focus:ring-green-500 w-4 h-4"
-                    />
-                    <span>Save recipient to Settings for future transfers</span>
-                  </label>
-
                   <button
                     onClick={handleLookupRecipient}
-                    disabled={transferLoading || !transferUid || !transferAmount || Number(transferAmount) < 100}
-                    className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50 transition-all cursor-pointer"
+                    disabled={transferLoading || !transferUid || !transferAmount}
+                    className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50 transition-all"
                     style={{ backgroundColor: '#3B7A3B' }}
                   >
-                    {transferLoading ? 'Verifying recipient…' : 'Verify'}
+                    {transferLoading ? 'Looking up recipient…' : 'Find recipient & continue →'}
                   </button>
                 </div>
               )}
@@ -1991,105 +1570,25 @@ function DashboardOverview({
               {transferStep === 'confirm' && transferRecipient && (
                 <div className="space-y-4">
                   <div className="bg-gray-50 border border-gray-100 rounded-2xl p-5 space-y-3">
-                    <p className="text-xs text-gray-400 font-bold ">Send to:</p>
-                    <p className="font-bold text-gray-900 text-xl">{transferRecipient.display_name}</p>
+                    <p className="text-xs text-gray-400 font-bold uppercase">Sending to</p>
+                    <p className="font-black text-gray-900">{transferRecipient.full_name || transferRecipient.username || transferRecipient.email}</p>
+                    <p className="text-sm text-gray-500">{transferRecipient.phone_number || transferRecipient.email}</p>
                     {transferNote && <p className="text-sm text-gray-600 italic">"{transferNote}"</p>}
-                    <div className="pt-3 border-t border-gray-200 space-y-2 text-sm">
-                      <div className="flex justify-between text-gray-600">
-                        <span>Transfer Amount</span>
-                        <span className="font-semibold">₦{Number(transferAmount).toLocaleString()}</span>
-                      </div>
-                      <div className="flex justify-between text-gray-600">
-                        <span>Transfer Fee</span>
-                        <span className="font-semibold">₦10</span>
-                      </div>
-                      <div className="flex justify-between items-center pt-2 border-t border-gray-200 text-base font-semibold">
-                        <span className="text-gray-900">Total Debit</span>
-                        <span style={{ color: '#3B7A3B' }}>₦{(Number(transferAmount) + 10).toLocaleString()}</span>
-                      </div>
+                    <div className="pt-3 border-t border-gray-200 flex justify-between items-center">
+                      <span className="text-xs text-gray-400 font-bold uppercase">Amount</span>
+                      <span className="text-xl font-black" style={{ color: '#3B7A3B' }}>₦{Number(transferAmount).toLocaleString()}</span>
                     </div>
                   </div>
-
-                  {/* Transaction PIN Authorization */}
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1.5">
-                      Transaction PIN
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={4}
-                      value={transferPin}
-                      onChange={(e) => setTransferPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="••••"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center tracking-[0.5em] font-bold text-2xl text-gray-900 focus:outline-none focus:border-green-600 focus:bg-white transition-all placeholder:tracking-normal placeholder:font-normal placeholder:text-base placeholder:text-gray-300"
-                    />
-                    <p className="text-[11px] text-gray-400 mt-1.5 text-center">
-                      Enter your 4-digit security PIN to authorize this transfer.
-                    </p>
-                  </div>
-
                   <div className="grid grid-cols-2 gap-3">
-                    <button onClick={() => { setTransferStep('input'); setTransferPin(''); }} className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl py-3.5 transition-all cursor-pointer">
+                    <button onClick={() => setTransferStep('input')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl py-3.5 transition-all">
                       Back
                     </button>
-                    <button onClick={handleConfirmTransfer} disabled={transferLoading || transferPin.length !== 4} className="text-white font-bold rounded-xl py-3.5 disabled:opacity-50 transition-all cursor-pointer" style={{ backgroundColor: '#3B7A3B' }}>
-                      {transferLoading ? 'Authorizing…' : 'Authorize & Send'}
+                    <button onClick={handleConfirmTransfer} disabled={transferLoading} className="text-white font-bold rounded-xl py-3.5 disabled:opacity-50 transition-all" style={{ backgroundColor: '#3B7A3B' }}>
+                      {transferLoading ? 'Sending…' : 'Confirm'}
                     </button>
                   </div>
                 </div>
               )}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ── Add Phone Number Modal (ITEM 3) ── */}
-      <AnimatePresence>
-        {showAddPhoneModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => setShowAddPhoneModal(false)}
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 12 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 12 }}
-              className="relative bg-white rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-4 z-10"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-gray-900 text-lg">Add Phone Number</h4>
-                  <p className="text-xs text-gray-400 mt-0.5">Required for peer-to-peer wallet transfers</p>
-                </div>
-                <button onClick={() => setShowAddPhoneModal(false)} className="w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 text-gray-500">
-                  <X size={16} />
-                </button>
-              </div>
-
-              <form onSubmit={handleSavePhoneNumber} className="space-y-4">
-                <div>
-                  <label className="text-xs font-bold text-gray-500 block mb-1.5">Nigerian Phone Number</label>
-                  <input
-                    type="tel"
-                    required
-                    value={newPhoneNumber}
-                    onChange={(e) => setNewPhoneNumber(e.target.value)}
-                    placeholder="e.g. 08012345678 or +234..."
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 font-bold text-gray-900 focus:outline-none focus:border-green-500"
-                  />
-                  <p className="text-xs text-gray-400 mt-1">Accepts 11 digits starting with 0 or +234</p>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingPhone || !newPhoneNumber}
-                  className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50 transition-all cursor-pointer"
-                  style={{ backgroundColor: '#3B7A3B' }}
-                >
-                  {savingPhone ? 'Saving...' : 'Save Phone Number'}
-                </button>
-              </form>
             </motion.div>
           </div>
         )}
@@ -2137,7 +1636,7 @@ function SupabaseTransactionHistoryWidget({
   return (
     <div>
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-bold text-gray-900">Recent activity</h2>
+        <h2 className="text-lg font-black text-gray-900">Recent activity</h2>
         <button
           onClick={() => setTab('history')}
           className="text-sm font-semibold transition-all"
@@ -2270,7 +1769,7 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
           <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full mb-4" style={{ backgroundColor: 'rgba(181,212,48,0.2)', color: '#B5D430' }}>
             <Gift size={12} /> Referral Program
           </span>
-          <h3 className="text-2xl font-bold mb-2">Refer & earn 2% commissions</h3>
+          <h3 className="text-2xl font-black mb-2">Refer & earn 2% commissions</h3>
           <p className="text-sm mb-6" style={{ color: '#8FB88F' }}>
             Invite friends and earn a 2% cash commission on every purchase they make — forever.
           </p>
@@ -2279,9 +1778,9 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
             <div className="rounded-2xl p-4" style={{ backgroundColor: 'rgba(255,255,255,0.07)' }}>
               <p className="text-xs mb-1" style={{ color: '#8FB88F' }}>Your code</p>
               <div className="flex items-center justify-between">
-                <span className="font-mono font-bold text-white">{user.referralCode}</span>
+                <span className="font-mono font-black text-white">{user.referralCode}</span>
                 <button onClick={handleCopyCode} className="text-xs px-2 py-1 rounded-lg font-bold transition-all" style={{ backgroundColor: copiedCode ? '#B5D430' : 'rgba(255,255,255,0.15)', color: copiedCode ? '#132613' : '#fff' }}>
- {copiedCode ? '' : <Copy size={12} />}
+                  {copiedCode ? '✓' : <Copy size={12} />}
                 </button>
               </div>
             </div>
@@ -2290,7 +1789,7 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs opacity-80 truncate max-w-[100px]">{referralLink}</span>
                 <button onClick={handleCopyLink} className="text-xs px-2 py-1 rounded-lg font-bold transition-all" style={{ backgroundColor: copiedLink ? '#B5D430' : '#fff', color: copiedLink ? '#132613' : '#3B7A3B' }}>
- {copiedLink ? '' : 'Copy'}
+                  {copiedLink ? '✓' : 'Copy'}
                 </button>
               </div>
             </div>
@@ -2298,10 +1797,10 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
 
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold" style={{ color: '#8FB88F' }}>Share via:</span>
-              <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-green-500 flex items-center justify-center text-white text-xs transition-all">W</a>
-              <a href={`https://t.me/share/url?url=${encodeURIComponent(referralLink)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-sky-500 flex items-center justify-center text-white text-xs transition-all">T</a>
-              <a href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-gray-900 flex items-center justify-center text-white text-xs transition-all border border-white/10">X</a>
+              <span className="text-xs font-bold" style={{ color: '#8FB88F' }}>Share via:</span>
+              <a href={`https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-green-500 flex items-center justify-center text-white text-xs hover:scale-110 transition-all">W</a>
+              <a href={`https://t.me/share/url?url=${encodeURIComponent(referralLink)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-sky-500 flex items-center justify-center text-white text-xs hover:scale-110 transition-all">T</a>
+              <a href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer" className="w-7 h-7 rounded-full bg-gray-900 flex items-center justify-center text-white text-xs hover:scale-110 transition-all border border-white/10">X</a>
             </div>
             <button onClick={() => setShowQR(true)} className="text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all hover:bg-white hover:text-black" style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: '#fff' }}>
               <Scan size={12} /> Show QR
@@ -2321,7 +1820,7 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
                   className="relative bg-white rounded-3xl p-6 shadow-2xl z-10 max-w-sm w-full text-center"
                 >
                   <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-gray-900 font-bold text-lg">Scan to join</h3>
+                    <h3 className="text-gray-900 font-black text-lg">Scan to join</h3>
                     <button onClick={() => setShowQR(false)} className="p-1 rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200">
                       <X size={16} />
                     </button>
@@ -2339,7 +1838,7 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
                   <div className="flex gap-2 w-full mt-2">
                     <button 
                       onClick={() => downloadQR("referral-qr-code", "NORODATA-Referral-QR.png")}
-                      className="w-full py-2.5 rounded-xl font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 transition-all border border-gray-200 text-sm"
+                      className="w-full py-2.5 rounded-xl font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 active:scale-95 transition-all border border-gray-200 text-sm"
                     >
                       Download PNG
                     </button>
@@ -2347,9 +1846,9 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
                   <div className="w-full mt-2">
                     <button 
                       onClick={() => window.print()}
-                      className="w-full py-2.5 rounded-xl font-bold text-gray-900 bg-white hover:border-gray-300 transition-all border-2 border-gray-100 text-sm flex justify-center items-center gap-2"
+                      className="w-full py-2.5 rounded-xl font-bold text-gray-900 bg-white hover:border-gray-300 active:scale-95 transition-all border-2 border-gray-100 text-sm flex justify-center items-center gap-2"
                     >
- Print A4 Flyer
+                      🖨️ Print A4 Flyer
                     </button>
                   </div>
                   <p className="text-gray-500 text-xs font-medium mt-3">Have your friends scan this QR code with their camera to join NORODATA directly.</p>
@@ -2371,8 +1870,8 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
             <div className="w-10 h-10 rounded-xl flex items-center justify-center mb-3" style={{ backgroundColor: iconBg }}>
               <span style={{ color: iconColor }}>{icon}</span>
             </div>
-            <p className="text-xs text-gray-400 font-bold mb-0.5">{label}</p>
-            <p className="text-xl font-bold text-gray-900">{val}</p>
+            <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-0.5">{label}</p>
+            <p className="text-xl font-black text-gray-900">{val}</p>
           </div>
         ))}
       </div>
@@ -2393,7 +1892,7 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-gray-50 border-b border-gray-100 text-xs text-gray-400 font-bold ">
+                <tr className="bg-gray-50 border-b border-gray-100 text-xs text-gray-400 font-bold uppercase tracking-wider">
                   <th className="px-5 py-3 text-left">Name / Email</th>
                   <th className="px-5 py-3 text-left">Joined</th>
                   <th className="px-5 py-3 text-left">Status</th>
@@ -2440,50 +1939,23 @@ function ReferralSection({ user, transactions }: { user: UserProfile; transactio
 // ─────────────────────────────────────────────────────────────────
 // Settings Section
 // ─────────────────────────────────────────────────────────────────
-function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onReturnToPurchase?: () => void }) {
+function SettingsSection({ user }: { user: UserProfile }) {
   const [phoneNumber, setPhoneNumber] = React.useState(user.phoneNumber || '');
-  const [transactionPin, setTransactionPinInput] = React.useState('');
-  const [isPinConfigured, setIsPinConfigured] = React.useState(false);
+  const [transactionPin, setTransactionPin] = React.useState(user.transactionPin || '');
   const [isUpdating, setIsUpdating] = React.useState(false);
   const [isForceFetching, setIsForceFetching] = React.useState(false);
   const [isDeletingAllPlans, setIsDeletingAllPlans] = React.useState(false);
   const [showDeleteModal, setShowDeleteModal] = React.useState(false);
 
-  // Saved Recipients State
-  const [recipients, setRecipients] = React.useState<SavedRecipient[]>([]);
-  const [loadingRecipients, setLoadingRecipients] = React.useState(true);
-  const [newPhone, setNewPhone] = React.useState('');
-  const [newName, setNewName] = React.useState('');
-  const [addingRecipient, setAddingRecipient] = React.useState(false);
-  const [deletingId, setDeletingId] = React.useState<string | null>(null);
-
-  const isAdmin = user.role === 'admin' || [
-    'ibrahimfaruqolamilekan4@gmail.com',
-    'adewaleogunkeye200@gmail.com',
-    'jeffholland299@gmail.com'
+  const isRestrictedEsimOrNumberAdmin = [
+    'jeffholland299@gmail.com',
+    'triumphanttosin@gmail.com',
   ].includes((user.email || '').toLowerCase().trim());
 
-  // Proactively check if transaction PIN is set and load saved recipients from DB
-  const loadSettingsData = React.useCallback(async () => {
-    try {
-      const pinSet = await hasTransactionPin();
-      setIsPinConfigured(pinSet);
-    } catch (_) {}
-
-    setLoadingRecipients(true);
-    try {
-      const list = await getSavedRecipients();
-      setRecipients(list);
-    } catch (err: any) {
-      console.warn('[Settings] Failed to load saved recipients:', err.message);
-    } finally {
-      setLoadingRecipients(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    loadSettingsData();
-  }, [loadSettingsData, user?.uid]);
+  const isAdmin = !isRestrictedEsimOrNumberAdmin && (user.role === 'admin' || [
+    'ibrahimfaruqolamilekan4@gmail.com',
+    'adewaleogunkeye200@gmail.com',
+  ].includes((user.email || '').toLowerCase().trim()));
 
   const handleAdminForceFetch = async (autoPublish = false) => {
     setIsForceFetching(true);
@@ -2496,7 +1968,6 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-          'x-admin-email': user.email || 'ibrahimfaruqolamilekan4@gmail.com'
         },
         body: JSON.stringify({ autoPublish, defaultMarkup: 10 })
       });
@@ -2505,9 +1976,9 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
       
       toast.dismiss(toastId);
       if (autoPublish) {
-        toast.success(` Force-fetched & published ${data.publishedCount || data.total || 0} plans live!`);
+        toast.success(`🎉 Force-fetched & published ${data.publishedCount || data.total || 0} plans live!`);
       } else {
-        toast.success(` Force-fetched ${data.total || 0} plans across all providers!`);
+        toast.success(`🚀 Force-fetched ${data.total || 0} plans across all providers!`);
       }
       window.dispatchEvent(new CustomEvent('plans-updated'));
     } catch (err: any) {
@@ -2529,7 +2000,6 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-          'x-admin-email': user.email || 'ibrahimfaruqolamilekan4@gmail.com'
         },
         body: JSON.stringify({ serviceType: 'data' })
       });
@@ -2546,7 +2016,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
       try { await supabase.from('data_plans').delete().neq('id', '00000000-0000-0000-0000-000000000000'); } catch (_) {}
 
       toast.dismiss(toastId);
-      toast.success(' All data plans deleted successfully! Database clean.');
+      toast.success('🗑️ All data plans deleted successfully! Database clean.');
       setShowDeleteModal(false);
       window.dispatchEvent(new CustomEvent('plans-updated'));
     } catch (err: any) {
@@ -2560,81 +2030,22 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
   const handleUpdateSecurity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (transactionPin && (transactionPin.length !== 4 || !/^\d+$/.test(transactionPin))) {
-      toast.error('Transaction PIN must be exactly 4 digits!');
-      return;
+      toast.error('Transaction PIN must be exactly 4 digits!'); return;
     }
     if (phoneNumber && (phoneNumber.length < 10 || phoneNumber.length > 11)) {
-      toast.error('Enter a valid Nigerian phone number!');
-      return;
+      toast.error('Enter a valid Nigerian phone number!'); return;
     }
     setIsUpdating(true);
     try {
-      await withFreshSession(async (session) => {
-        // 1. Update phone number on profiles using the verified session.user.id
-        if (phoneNumber) {
-          const { error: profErr } = await supabase
-            .from('profiles')
-            .update({ phone_number: phoneNumber })
-            .eq('id', session.user.id);
-          if (profErr) throw profErr;
-        }
-
-        // 2. Set transaction PIN securely via server-side bcrypt RPC
-        if (transactionPin) {
-          await setTransactionPin(transactionPin);
-          setIsPinConfigured(true);
-          setTransactionPinInput('');
-        }
-      });
-
-      toast.success('Security settings saved successfully!');
-
-      // Check if user came from the data purchase flow
-      if (sessionStorage.getItem('norodata_return_to_purchase') === 'true') {
-        sessionStorage.removeItem('norodata_return_to_purchase');
-        toast.success('Security PIN configured! Returning to your purchase...');
-        setTimeout(() => {
-          onReturnToPurchase?.();
-        }, 700);
-      }
+      const { error } = await supabase
+        .from('profiles')
+        .update({ phone_number: phoneNumber, transaction_pin: transactionPin })
+        .eq('id', (user as any).uid || (user as any).id);
+      if (error) throw error;
+      toast.success('Profile updated! 🔐');
     } catch (error: any) {
-      toast.error(error.message || 'Failed to update security credentials.');
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
-  const handleAddRecipient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPhone.trim()) {
-      toast.error('Please enter recipient phone number.');
-      return;
-    }
-    setAddingRecipient(true);
-    try {
-      const added = await addSavedRecipient(newPhone, newName);
-      setRecipients((prev) => [added, ...prev.filter((r) => r.id !== added.id)]);
-      setNewPhone('');
-      setNewName('');
-      toast.success(`Recipient ${added.display_name} saved!`);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to save recipient.');
-    } finally {
-      setAddingRecipient(false);
-    }
-  };
-
-  const handleDeleteRecipient = async (id: string, name: string) => {
-    setDeletingId(id);
-    try {
-      await removeSavedRecipient(id);
-      setRecipients((prev) => prev.filter((r) => r.id !== id));
-      toast.success(`Removed ${name} from saved recipients.`);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete recipient.');
-    } finally {
-      setDeletingId(null);
-    }
+      toast.error('Failed to update: ' + error.message);
+    } finally { setIsUpdating(false); }
   };
 
   return (
@@ -2642,14 +2053,14 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden divide-y divide-gray-50">
         {/* Profile info */}
         <div className="p-6">
-          <h3 className="font-bold text-gray-900 text-lg mb-5">Profile information</h3>
+          <h3 className="font-black text-gray-900 text-lg mb-5">Profile information</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[
               { label: 'Full name', val: user.fullName },
               { label: 'Email address', val: user.email },
             ].map(({ label, val }) => (
               <div key={label}>
-                <label className="text-xs font-bold text-gray-400 block mb-1.5">{label}</label>
+                <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">{label}</label>
                 <input
                   readOnly value={val}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-700 focus:outline-none"
@@ -2662,16 +2073,12 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
         {/* Security */}
         <form onSubmit={handleUpdateSecurity} className="p-6 space-y-5">
           <div>
-            <h3 className="font-bold text-gray-900 text-lg mb-1">Security credentials</h3>
-            <p className="text-xs text-gray-400">
-              {isPinConfigured
-                ? 'Your transaction PIN is configured and securely hashed. Enter a new 4-digit PIN below to change it.'
-                : 'Set your 4-digit transaction PIN to protect wallet debits and purchases.'}
-            </p>
+            <h3 className="font-black text-gray-900 text-lg mb-1">Security credentials</h3>
+            <p className="text-xs text-gray-400">Keep your phone and PIN up to date.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="text-xs font-bold text-gray-400 block mb-1.5">Phone number</label>
+              <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">Phone number</label>
               <input
                 type="tel" maxLength={11} value={phoneNumber}
                 onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, ''))}
@@ -2680,18 +2087,11 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
               />
             </div>
             <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label className="text-xs font-bold text-gray-400">Transaction PIN (4 digits)</label>
-                {isPinConfigured && (
-                  <span className="text-[11px] font-semibold text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
-                    Active (••••)
-                  </span>
-                )}
-              </div>
+              <label className="text-xs font-bold text-gray-400 uppercase tracking-wider block mb-1.5">Transaction PIN (4 digits)</label>
               <input
                 type="password" maxLength={4} value={transactionPin}
-                onChange={(e) => setTransactionPinInput(e.target.value.replace(/\D/g, ''))}
-                placeholder={isPinConfigured ? "Enter new 4-digit PIN to change" : "Set 4-digit PIN"}
+                onChange={(e) => setTransactionPin(e.target.value.replace(/\D/g, ''))}
+                placeholder="••••"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-bold tracking-widest text-gray-900 focus:outline-none focus:border-green-500 transition-colors"
               />
             </div>
@@ -2699,106 +2099,18 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
           <div className="flex justify-end">
             <button
               type="submit" disabled={isUpdating}
-              className="px-6 py-3 text-white text-sm font-bold rounded-xl transition-all disabled:opacity-50 hover:brightness-110 flex items-center gap-2 cursor-pointer"
+              className="px-6 py-3 text-white text-sm font-bold rounded-xl transition-all disabled:opacity-50 hover:brightness-110"
               style={{ backgroundColor: '#3B7A3B' }}
             >
-              {isUpdating && <Loader2 className="animate-spin" size={16} />}
               {isUpdating ? 'Saving…' : 'Save changes'}
             </button>
           </div>
         </form>
 
-        {/* Saved Transfer Recipients Section */}
-        <div className="p-6 space-y-5">
-          <div>
-            <h3 className="font-bold text-gray-900 text-lg mb-1">Saved transfer recipients</h3>
-            <p className="text-xs text-gray-400">
-              Manage saved phone numbers for wallet-to-wallet transfers. They appear instantly in Settings and on the transfer screen.
-            </p>
-          </div>
-
-          {/* Add Recipient Form */}
-          <form onSubmit={handleAddRecipient} className="bg-gray-50 border border-gray-100 rounded-2xl p-4 space-y-3">
-            <span className="text-xs font-bold text-gray-700 block">Add New Recipient</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-semibold text-gray-500 block mb-1">Phone number</label>
-                <input
-                  type="tel"
-                  placeholder="e.g. 08012345678"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-gray-900 focus:outline-none focus:border-green-500 transition-colors"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-gray-500 block mb-1">Display name (optional)</label>
-                <input
-                  type="text"
-                  placeholder="Auto-detected if blank"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-gray-900 focus:outline-none focus:border-green-500 transition-colors"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end pt-1">
-              <button
-                type="submit"
-                disabled={addingRecipient || !newPhone.trim()}
-                className="px-4 py-2 text-white text-xs font-bold rounded-xl transition-all disabled:opacity-50 hover:brightness-110 flex items-center gap-1.5 cursor-pointer"
-                style={{ backgroundColor: '#3B7A3B' }}
-              >
-                {addingRecipient && <Loader2 className="animate-spin" size={14} />}
-                {addingRecipient ? 'Verifying & Saving…' : 'Save recipient'}
-              </button>
-            </div>
-          </form>
-
-          {/* Recipients List */}
-          {loadingRecipients ? (
-            <div className="py-6 flex items-center justify-center text-xs text-gray-400 gap-2">
-              <Loader2 className="animate-spin" size={16} /> Loading saved recipients…
-            </div>
-          ) : recipients.length > 0 ? (
-            <div className="divide-y divide-gray-100 border border-gray-100 rounded-2xl overflow-hidden">
-              {recipients.map((rec) => (
-                <div key={rec.id} className="p-4 flex items-center justify-between hover:bg-gray-50/50 transition-colors">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm bg-green-100 text-green-800 shrink-0">
-                      {rec.display_name.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm text-gray-900">{rec.display_name}</p>
-                      <p className="text-xs text-gray-500 font-mono">{formatLocalPhone(rec.phone)}</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteRecipient(rec.id, rec.display_name)}
-                    disabled={deletingId === rec.id}
-                    title="Remove recipient"
-                    className="p-2 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {deletingId === rec.id ? <Loader2 className="animate-spin" size={16} /> : <Trash2 size={16} />}
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="py-8 text-center bg-gray-50/60 rounded-2xl border border-dashed border-gray-200">
-              <p className="text-xs font-semibold text-gray-500">No saved recipients yet</p>
-              <p className="text-[11px] text-gray-400 mt-0.5">
-                Add recipients above or save them during a wallet transfer.
-              </p>
-            </div>
-          )}
-        </div>
-
         {/* Reseller upgrade */}
         {user.role === 'user' && (
           <div className="p-6">
-            <h3 className="font-bold text-lg mb-1" style={{ color: '#3B7A3B' }}>Upgrade to reseller</h3>
+            <h3 className="font-black text-lg mb-1" style={{ color: '#3B7A3B' }}>Upgrade to reseller</h3>
             <p className="text-xs text-gray-400 mb-5">Get wholesale data prices and earn more.</p>
             <div className="bg-green-50 border border-green-100 p-5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div>
@@ -2819,10 +2131,10 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
           <div className="flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                   Admin Maintenance Console
                 </span>
-                <h3 className="font-bold text-white text-base sm:text-lg">Data Plans & Provider Synchronization</h3>
+                <h3 className="font-black text-white text-base sm:text-lg">Data Plans & Provider Synchronization</h3>
               </div>
               <p className="text-xs text-slate-400 mt-1">
                 Force fetch live data bundles across providers (Mozosubz + Nifex) or wipe all data plans from database cleanly.
@@ -2835,7 +2147,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
               type="button"
               onClick={() => handleAdminForceFetch(false)}
               disabled={isForceFetching}
-              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50 active:scale-95"
             >
               {isForceFetching ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
               <span>{isForceFetching ? "Force Fetching..." : "Force Fetch All Providers"}</span>
@@ -2845,7 +2157,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
               type="button"
               onClick={() => handleAdminForceFetch(true)}
               disabled={isForceFetching}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50 active:scale-95"
             >
               {isForceFetching ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
               <span>Force Sync & Publish Live</span>
@@ -2855,7 +2167,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
               type="button"
               onClick={() => setShowDeleteModal(true)}
               disabled={isDeletingAllPlans}
-              className="px-4 py-2.5 rounded-xl bg-red-600/30 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-xs font-bold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-red-600/30 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-xs font-extrabold shadow-md flex items-center gap-2 transition cursor-pointer disabled:opacity-50 active:scale-95"
             >
               {isDeletingAllPlans ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
               <span>{isDeletingAllPlans ? "Deleting All Plans..." : "Delete All Plans"}</span>
@@ -2871,7 +2183,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
                     <Trash2 size={24} />
                   </div>
                   <div className="space-y-1">
-                    <h3 className="text-lg font-bold text-white">
+                    <h3 className="text-lg font-black text-white">
                       Delete ALL Data Plans?
                     </h3>
                     <p className="text-xs text-slate-400 font-medium leading-relaxed">
@@ -2881,7 +2193,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
                 </div>
 
                 <div className="p-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-xs text-red-300 font-semibold">
- Action is permanent. All current data bundle entries will be wiped.
+                  ⚠️ Action is permanent. All current data bundle entries will be wiped.
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-2">
@@ -2897,7 +2209,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
                     type="button"
                     onClick={handleExecuteDeleteAll}
                     disabled={isDeletingAllPlans}
-                    className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-lg flex items-center gap-2 cursor-pointer transition disabled:opacity-50"
+                    className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-lg flex items-center gap-2 cursor-pointer transition active:scale-95 disabled:opacity-50"
                   >
                     {isDeletingAllPlans ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                     <span>{isDeletingAllPlans ? 'Deleting All...' : 'Yes, Delete All Now'}</span>
@@ -2911,7 +2223,7 @@ function SettingsSection({ user, onReturnToPurchase }: { user: UserProfile; onRe
 
       {/* Danger zone */}
       <div className="bg-white rounded-2xl border border-red-100 p-6 space-y-4 shadow-sm">
-        <h3 className="font-bold text-red-600 text-lg">Danger zone</h3>
+        <h3 className="font-black text-red-600 text-lg">Danger zone</h3>
         <p className="text-sm text-gray-400">Once you delete your account, there is no recovering it.</p>
         <button className="px-5 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 text-sm font-bold rounded-xl border border-red-200 transition-all">
           Delete account
