@@ -4,6 +4,14 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import type { UserProfile } from '../types';
 
+import { toast } from 'react-hot-toast';
+import {
+  isStrictGmail,
+  GMAIL_ONLY_ERROR_MESSAGE,
+  EMAIL_CONFIRMATION_REQUIRED_MESSAGE,
+  BANNED_ACCOUNT_MESSAGE,
+} from '../lib/emailValidation';
+
 interface AuthContextType {
   user: UserProfile | null;
   loading: boolean;
@@ -67,37 +75,84 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const isSimulated = localStorage.getItem('vtu_simulated_user') !== null;
 
       if (session?.user) {
-        // Clear any simulated user if a real Supabase user logs in
         localStorage.removeItem('vtu_simulated_user');
-        
         const sbUser = session.user;
+        const cleanEmail = String(sbUser.email || '').toLowerCase().trim();
+
+        const forceReject = async (msg: string) => {
+          localStorage.removeItem(`vtu_user_cache_${sbUser.id}`);
+          localStorage.removeItem('vtu_simulated_user');
+          setUserProfile(null);
+          setLoading(false);
+          toast.error(msg, { id: 'auth-policy-reject', duration: 6000 });
+          await supabase.auth.signOut().catch(() => {});
+        };
+
+        // 1. Strict Gmail-only check (blocks non-Gmail and '+' alias accounts)
+        if (!isStrictGmail(cleanEmail)) {
+          await forceReject(GMAIL_ONLY_ERROR_MESSAGE);
+          return;
+        }
+
+        // 2. Require confirmed email before entering the dashboard
+        const isConfirmed = Boolean((sbUser as any).email_confirmed_at || (sbUser as any).confirmed_at);
+        if (!isConfirmed) {
+          await forceReject(EMAIL_CONFIRMATION_REQUIRED_MESSAGE);
+          return;
+        }
+
+        // 3. Server-authoritative access check (verifies Gmail, confirmation, and ban blacklist)
+        let serverIsAdmin = false;
+        if (session.access_token) {
+          try {
+            const accessRes = await fetch('/api/auth/access-check', {
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            });
+            if (accessRes.status === 403 || accessRes.status === 401) {
+              const accessData = await accessRes.json().catch(() => ({}));
+              await forceReject(
+                accessData?.reason || (accessData?.code === 'banned' ? BANNED_ACCOUNT_MESSAGE : GMAIL_ONLY_ERROR_MESSAGE)
+              );
+              return;
+            }
+            if (accessRes.ok) {
+              const accessData = await accessRes.json().catch(() => ({}));
+              serverIsAdmin = Boolean(accessData?.isAdmin || accessData?.isEsimAdmin);
+            }
+          } catch (_) {
+            // Transient network error — continue to profile ban check below
+          }
+        }
 
         // OPTIMISTIC LOAD: Check for cached real profile to unblock UI immediately
         const cachedRealUser = localStorage.getItem(`vtu_user_cache_${sbUser.id}`);
         if (cachedRealUser) {
           try {
-             const parsedCache = JSON.parse(cachedRealUser);
-             setUserProfile(parsedCache);
-             setLoading(false); // Unblock the UI instantly!
-          } catch (e) {}
+            const parsedCache = JSON.parse(cachedRealUser);
+            if (String(parsedCache?.role || '').toLowerCase() === 'banned') {
+              await forceReject(BANNED_ACCOUNT_MESSAGE);
+              return;
+            }
+            setUserProfile(parsedCache);
+            setLoading(false);
+          } catch (_e) {}
         } else {
-             // If no cache, at least unblock with basic user details
-             setUserProfile({
-               uid: sbUser.id, 
-               email: sbUser.email || '', 
-               fullName: sbUser.user_metadata?.fullName || sbUser.user_metadata?.name || sbUser.email?.split('@')[0] || 'User',
-               balance: 0, 
-               wallet_balance: 0, 
-               role: isAnyAdminEmail(sbUser.email) ? 'admin' : 'user', 
-               referralCode: '', 
-               phoneNumber: '', 
-               transactionPin: '', 
-               createdAt: new Date().toISOString()
-             });
-             setLoading(false);
+          setUserProfile({
+            uid: sbUser.id,
+            email: cleanEmail,
+            fullName: sbUser.user_metadata?.fullName || sbUser.user_metadata?.name || cleanEmail.split('@')[0] || 'User',
+            balance: 0,
+            wallet_balance: 0,
+            role: (serverIsAdmin || isAnyAdminEmail(cleanEmail)) ? 'admin' : 'user',
+            referralCode: '',
+            phoneNumber: '',
+            transactionPin: '',
+            createdAt: new Date().toISOString()
+          });
+          setLoading(false);
         }
 
-        // Try to fetch profile from Supabase db first
+        // Fetch profile from Supabase db
         let sbProfile: any = null;
         try {
           const { data, error } = await supabase
@@ -110,6 +165,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         } catch (e) {
           console.warn("Could not load from Supabase profiles:", e);
+        }
+
+        if (String(sbProfile?.role || '').toLowerCase() === 'banned' || String(sbProfile?.user_role || '').toLowerCase() === 'banned') {
+          await forceReject(BANNED_ACCOUNT_MESSAGE);
+          return;
         }
 
         if (!sbProfile) {
@@ -128,50 +188,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (!sbProfile) {
-          console.warn("Profile record missing! Auto-creating row to prevent client crash...");
           try {
             const generatedCode = `NORODATA-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+            // Never set role or wallet_balance from client
             const recoveryPayload = {
               id: sbUser.id,
-              name: sbUser.user_metadata?.fullName || sbUser.user_metadata?.name || sbUser.email?.split('@')[0] || 'User',
-              username: sbUser.email?.split('@')[0] || `user_${Date.now()}`,
-              phone_number: '',
+              email: cleanEmail,
+              name: sbUser.user_metadata?.fullName || sbUser.user_metadata?.name || cleanEmail.split('@')[0] || 'User',
+              username: cleanEmail.split('@')[0] || `user_${Date.now()}`,
+              phone_number: sbUser.user_metadata?.phone_number || '',
               referral_code: generatedCode,
-              transaction_pin: '',
-              wallet_balance: 0.00
             };
-            
             await supabase.from('profiles').insert([recoveryPayload]);
-            sbProfile = recoveryPayload;
-
-            // Also synchronize with backup users table
-            try {
-              await supabase.from('users').insert([{
-                id: sbUser.id,
-                email: sbUser.email?.toLowerCase().trim() || '',
-                name: recoveryPayload.name,
-                username: recoveryPayload.username,
-                wallet_balance: 0.00,
-                role: isAnyAdminEmail(sbUser.email) ? 'admin' : 'user',
-                referral_code: generatedCode
-              }]);
-            } catch (userInsErr) {
-              console.warn("Could not insert backup users row during recovery:", userInsErr);
-            }
+            sbProfile = { ...recoveryPayload, wallet_balance: 0, role: 'user' };
           } catch (recoveryErr) {
-            console.error("Critical: Failed to auto-create missing user profile:", recoveryErr);
+            console.error("Failed to create missing user profile:", recoveryErr);
           }
         }
 
-        // Standard User Profile payload
         const initialBalance = sbProfile?.wallet_balance !== undefined ? sbProfile.wallet_balance : (sbProfile?.balance ?? 0);
         const defaultProfile: UserProfile = {
           uid: sbUser.id,
-          email: sbUser.email || '',
+          email: cleanEmail,
           fullName: sbProfile?.name || sbProfile?.username || sbUser.user_metadata?.fullName || sbUser.user_metadata?.full_name || 'User',
           balance: initialBalance,
           wallet_balance: initialBalance,
-          role: (isAnyAdminEmail(sbUser.email) ? 'admin' : (sbProfile?.role || sbProfile?.user_role || 'user')),
+          role: ((serverIsAdmin || isAnyAdminEmail(cleanEmail)) ? 'admin' : (sbProfile?.role || sbProfile?.user_role || 'user')),
           referralCode: sbProfile?.referral_code || '',
           phoneNumber: sbProfile?.phone_number || '',
           transactionPin: sbProfile?.transaction_pin || '',
@@ -182,7 +224,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem(`vtu_user_cache_${sbUser.id}`, JSON.stringify(defaultProfile));
         setLoading(false);
 
-        // Define a function to reload user profile directly from Supabase to sync balances
         const fetchLatestSupabaseProfile = async () => {
           try {
             const { data, error } = await supabase
@@ -192,10 +233,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               .maybeSingle();
 
             if (!error && data) {
+              if (String(data.role || '').toLowerCase() === 'banned' || String(data.user_role || '').toLowerCase() === 'banned') {
+                await forceReject(BANNED_ACCOUNT_MESSAGE);
+                return;
+              }
               setUserProfile(prev => {
                 const base = prev || defaultProfile;
                 const latestBalance = data.wallet_balance !== undefined ? data.wallet_balance : (data.balance ?? base.balance);
-                const resolvedRole = isAnyAdminEmail(sbUser.email) ? 'admin' : (data.role || base.role);
+                const resolvedRole = (serverIsAdmin || isAnyAdminEmail(cleanEmail)) ? 'admin' : (data.role || base.role);
                 const updatedProfile = {
                   ...base,
                   fullName: data.name || data.username || base.fullName,
@@ -214,17 +259,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         };
 
-        // Also check promoted marketplace admins from backend on login
-        fetch('/api/marketplace/admins', {
-          headers: { 'x-admin-email': sbUser.email || '' }
-        })
-          .then(r => r.ok ? r.json() : null)
-          .then(admData => {
-            if (admData?.isCallerAdmin || (Array.isArray(admData?.admins) && sbUser.email && admData.admins.includes(sbUser.email.toLowerCase().trim()))) {
-              setUserProfile(prev => prev ? { ...prev, role: 'admin' } : prev);
-            }
+        // Check promoted marketplace admins using verified Bearer token only
+        if (session.access_token) {
+          fetch('/api/marketplace/admins', {
+            headers: { Authorization: `Bearer ${session.access_token}` }
           })
-          .catch(() => {});
+            .then(r => r.ok ? r.json() : null)
+            .then(admData => {
+              if (admData?.isCallerAdmin) {
+                setUserProfile(prev => prev ? { ...prev, role: 'admin' } : prev);
+              }
+            })
+            .catch(() => {});
+        }
 
         // 1. Establish a real-time Postgres changes listener in Supabase for immediate balance updates
         const channel = supabase
@@ -238,7 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               filter: `id=eq.${sbUser.id}`
             },
             (payload) => {
- console.log(' [Supabase Realtime Sync]: User profile update received!', payload);
+              console.log('⚡ [Supabase Realtime Sync]: User profile update received!', payload);
               if (payload.new) {
                 const updated = payload.new as any;
                 setUserProfile(prev => {
