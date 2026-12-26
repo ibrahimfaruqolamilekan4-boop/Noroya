@@ -21,32 +21,18 @@ ALTER TABLE public.banned_emails
 
 CREATE OR REPLACE FUNCTION public.canonicalize_gmail(raw_email text)
 RETURNS text
-LANGUAGE plpgsql
+LANGUAGE sql
 IMMUTABLE
 AS $$
-DECLARE
-  clean text := lower(btrim(coalesce(raw_email, '')));
-  local_part text;
-  domain_part text;
-BEGIN
-  IF position('@' IN clean) = 0 THEN
-    RETURN clean;
-  END IF;
-  local_part := split_part(clean, '@', 1);
-  domain_part := split_part(clean, '@', 2);
-  IF domain_part = 'googlemail.com' THEN
-    domain_part := 'gmail.com';
-  END IF;
-  -- Strip +alias tag
-  IF position('+' IN local_part) > 0 THEN
-    local_part := split_part(local_part, '+', 1);
-  END IF;
-  -- Strip dots for Gmail canonical matching
-  IF domain_part = 'gmail.com' THEN
-    local_part := replace(local_part, '.', '');
-  END IF;
-  RETURN local_part || '@' || domain_part;
-END;
+  SELECT CASE
+    WHEN position('@' in lower(btrim(coalesce(raw_email,'')))) = 0
+      THEN lower(btrim(coalesce(raw_email,'')))
+    ELSE
+      regexp_replace(split_part(lower(btrim(coalesce(raw_email,''))), '@', 1), '\+.*$', '') || '@' ||
+      CASE WHEN split_part(lower(btrim(coalesce(raw_email,''))), '@', 2) = 'googlemail.com'
+           THEN 'gmail.com'
+           ELSE split_part(lower(btrim(coalesce(raw_email,''))), '@', 2) END
+  END;
 $$;
 
 -- Backfill canonical_email on existing bans
@@ -57,9 +43,8 @@ WHERE canonical_email IS NULL;
 -- Permanently blacklist the attacker email and its base/canonical Gmail
 INSERT INTO public.banned_emails (email, canonical_email, reason)
 VALUES
-  ('chinedu.okafor.ng+1798165363@gmail.com', public.canonicalize_gmail('chinedu.okafor.ng+1798165363@gmail.com'), 'Unauthorized backend manipulation / Gmail alias abuse'),
-  ('chinedu.okafor.ng@gmail.com', public.canonicalize_gmail('chinedu.okafor.ng@gmail.com'), 'Base Gmail of banned attacker alias'),
-  ('chineduokaforng@gmail.com', public.canonicalize_gmail('chineduokaforng@gmail.com'), 'Canonical Gmail of banned attacker alias')
+  ('chinedu.okafor.ng+1798165363@gmail.com', 'chineduokaforng@gmail.com', 'Permanent ban: Gmail alias abuse and unauthorized backend manipulation'),
+  ('juliet.john@moniepoint.com', 'juliet.john@moniepoint.com', 'Permanent ban: non-Gmail account policy violation')
 ON CONFLICT (email) DO UPDATE
 SET canonical_email = EXCLUDED.canonical_email,
     reason = EXCLUDED.reason;
