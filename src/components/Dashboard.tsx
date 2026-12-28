@@ -94,7 +94,7 @@ const ADMIN_CONTACTS = [
 // ───────────────────────────────────────────────────────────────────────────
 
 export default function Dashboard({ user, onLogout }: { user: UserProfile; onLogout: () => void }) {
-  const { signOut, setSimulatedUser } = useAuth();
+  const { signOut, setSimulatedUser, updateLocalProfile } = useAuth();
   const [activeTab, setActiveTab] = React.useState('dashboard');
   const [showGlobalQR, setShowGlobalQR] = React.useState(false);
   const [defaultBillService, setDefaultBillService] = React.useState<'cable' | 'electricity' | 'exam' | 'betting' | null>(null);

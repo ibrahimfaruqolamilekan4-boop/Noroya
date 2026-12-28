@@ -4709,17 +4709,19 @@ if (Object.keys(updateData).length <= 1) {
       gateway: "bachs",
     });
 
-    const currentBalance = Number(profile.wallet_balance ?? profile.balance ?? 0);
-    const newBalance = currentBalance + numericAmount;
+    // Atomic balance increment via RPC (never non-atomic read-then-write)
+    const { error: incErr } = await supabase.rpc("increment_balance", {
+      user_uuid: profile.id,
+      amount: numericAmount,
+    });
+    if (incErr) {
+      console.error("[Bachs Credit Tier 3] increment_balance failed:", incErr.message);
+      return { status: "error", message: "Failed to credit wallet atomically." };
+    }
 
     await supabase
       .from("profiles")
-      .update({
-        wallet_balance: newBalance,
-        balance: newBalance,
-        available_balance: newBalance,
-        last_funding_at: new Date().toISOString(),
-      })
+      .update({ last_funding_at: new Date().toISOString() })
       .eq("id", profile.id);
 
     await supabase.from("transactions").insert({
@@ -4963,20 +4965,52 @@ if (Object.keys(updateData).length <= 1) {
         return res.status(400).json({ error: `Unsupported settlement currency ${verifiedCurrency}. Expected NGN.` });
       }
 
+      const callerUuid = ensureUUID(authUser.id);
       const callerEmail = String(authUser.email || "").toLowerCase().trim();
       const isCallerAdmin = CORE_ADMIN_ALLOWLIST.includes(callerEmail);
-      const matchesUserId = Boolean(verifiedUserId && verifiedUserId === authUser.id);
+      const matchesUserId = Boolean(verifiedUserId && (verifiedUserId === authUser.id || ensureUUID(verifiedUserId) === callerUuid));
       const matchesEmail = Boolean(verifiedEmail && verifiedEmail === callerEmail);
       if (!isCallerAdmin && !matchesUserId && !matchesEmail) {
         return res.status(403).json({ error: "This payment does not belong to your authenticated account." });
       }
 
+      const candidateRefs = [...new Set([verifiedRef, targetCheckoutId, targetChargeId].filter(Boolean))];
+      if (candidateRefs.length > 0) {
+        const { data: alreadyCredited } = await supabase
+          .from("processed_payments")
+          .select("reference")
+          .in("reference", candidateRefs)
+          .limit(1);
+        if (alreadyCredited && alreadyCredited.length > 0) {
+          return res.status(200).json({
+            status: "already_processed",
+            verified: true,
+            amount: verifiedAmount,
+            reference: verifiedRef,
+            message: "Payment already credited to your wallet.",
+          });
+        }
+      }
+
+      // Read stored AMOUNT from funding transaction to ensure fees are never credited to the wallet
+      let finalCreditAmount = verifiedAmount;
+      try {
+        const { data: storedTx } = await supabase
+          .from("transactions")
+          .select("amount, norodata_fee, gateway_fee, total_charged")
+          .eq("reference", verifiedRef)
+          .maybeSingle();
+        if (storedTx && Number(storedTx.amount) > 0) {
+          finalCreditAmount = Number(storedTx.amount);
+        }
+      } catch (_) {}
+
       const creditOutcome = await creditUserWalletAtomically({
         reference: verifiedRef,
         email: verifiedEmail || callerEmail,
         userId: verifiedUserId || authUser.id,
-        amount: verifiedAmount,
-        description: `Wallet Top-Up via Bachs.io (₦${verifiedAmount.toLocaleString()})`,
+        amount: finalCreditAmount,
+        description: `Wallet Top-Up via Bachs.io (₦${finalCreditAmount.toLocaleString()})`,
       });
 
       if (creditOutcome.status === "error") {
@@ -5521,6 +5555,64 @@ if (Object.keys(updateData).length <= 1) {
     } catch (err: any) {
       console.error("[Wallet Transactions Error]:", err.message);
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ─── Save / Update Authenticated User Phone Number (Once & For All) ───
+  app.post("/api/profile/phone", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const rawPhone = String(req.body?.phone_number || req.body?.phone || "").trim();
+      const normalized = normalizeNigerianPhone(rawPhone);
+      if (!/^234[789][01]\d{8}$/.test(normalized)) {
+        return res.status(400).json({ error: "Please enter a valid 11-digit Nigerian phone number." });
+      }
+
+      const pgUuid = ensureUUID(authUser.id);
+      const localFormat = `0${normalized.slice(3)}`;
+      const plusFormat = `+${normalized}`;
+
+      // Check uniqueness across all profiles (service_role bypasses RLS)
+      const { data: existingRows, error: checkErr } = await supabase
+        .from('profiles')
+        .select('id')
+        .or(`phone_number.eq.${pgSafeFilter(normalized)},phone_number.eq.${pgSafeFilter(localFormat)},phone_number.eq.${pgSafeFilter(plusFormat)}`)
+        .neq('id', pgUuid)
+        .limit(1);
+
+      if (checkErr) {
+        console.error("[Save Phone Check Error]:", checkErr.message);
+        return res.status(500).json({ error: "Could not verify phone uniqueness. Please try again." });
+      }
+      if (existingRows && existingRows.length > 0) {
+        return res.status(409).json({ error: "This phone number is already registered to another account." });
+      }
+
+      const profile = await getOrCreateProfile(pgUuid, authUser.id, authUser.email);
+      if (!profile) {
+        return res.status(500).json({ error: "Could not load user profile." });
+      }
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('profiles')
+        .update({ phone_number: normalized, updated_at: new Date().toISOString() })
+        .eq('id', pgUuid)
+        .select('id, phone_number')
+        .single();
+
+      if (updateErr) {
+        console.error("[Save Phone Update Error]:", updateErr.message);
+        if (updateErr.code === '23505') {
+          return res.status(409).json({ error: "This phone number is already registered to another account." });
+        }
+        return res.status(500).json({ error: updateErr.message || "Failed to save phone number." });
+      }
+
+      return res.json({ success: true, phone_number: updated?.phone_number || normalized });
+    } catch (err: any) {
+      console.error("[Save Phone Exception]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to save phone number." });
     }
   });
 
