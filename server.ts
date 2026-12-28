@@ -6106,17 +6106,19 @@ if (Object.keys(updateData).length <= 1) {
       gateway: "bachs",
     });
 
-    const currentBalance = Number(profile.wallet_balance ?? profile.balance ?? 0);
-    const newBalance = currentBalance + numericAmount;
+    // Atomic balance increment via RPC (never non-atomic read-then-write)
+    const { error: incErr } = await supabase.rpc("increment_balance", {
+      user_uuid: profile.id,
+      amount: numericAmount,
+    });
+    if (incErr) {
+      console.error("[Bachs Credit Tier 3] increment_balance failed:", incErr.message);
+      return { status: "error", message: "Failed to credit wallet atomically." };
+    }
 
     await supabase
       .from("profiles")
-      .update({
-        wallet_balance: newBalance,
-        balance: newBalance,
-        available_balance: newBalance,
-        last_funding_at: new Date().toISOString(),
-      })
+      .update({ last_funding_at: new Date().toISOString() })
       .eq("id", profile.id);
 
     if (existingTx) {
@@ -6294,6 +6296,8 @@ if (Object.keys(updateData).length <= 1) {
 
   // 2. Verify a Bachs.io Checkout Session or Charge Status
   app.post(["/api/payments/bachs/verify", "/api/v1/payments/bachs/verify"], async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
     try {
       const secretKey = await resolveBachsSecretKey();
       if (!secretKey) {
@@ -6395,6 +6399,35 @@ if (Object.keys(updateData).length <= 1) {
 
       if (verifiedCurrency !== "NGN") {
         return res.status(400).json({ error: `Unsupported settlement currency ${verifiedCurrency}. Expected NGN.` });
+      }
+
+      // SECURITY: ensure caller owns this payment (unless admin) and prevent checkout_id vs charge_id replay
+      const callerUuid = ensureUUID(authUser.id);
+      const callerEmail = String(authUser.email || "").toLowerCase().trim();
+      const targetUserUuid = verifiedUserId ? ensureUUID(verifiedUserId) : "";
+      if (
+        (targetUserUuid && targetUserUuid !== callerUuid) ||
+        (!targetUserUuid && verifiedEmail && callerEmail && verifiedEmail !== callerEmail)
+      ) {
+        return res.status(403).json({ error: "Forbidden: this payment belongs to another user." });
+      }
+
+      const candidateRefs = [...new Set([verifiedRef, targetCheckoutId, targetChargeId].filter(Boolean))];
+      if (candidateRefs.length > 0) {
+        const { data: alreadyCredited } = await supabase
+          .from("processed_payments")
+          .select("reference")
+          .in("reference", candidateRefs)
+          .limit(1);
+        if (alreadyCredited && alreadyCredited.length > 0) {
+          return res.status(200).json({
+            status: "already_processed",
+            verified: true,
+            amount: verifiedAmount,
+            reference: verifiedRef,
+            message: "Payment already credited to your wallet.",
+          });
+        }
       }
 
       // Read stored AMOUNT from funding transaction to ensure fees are never credited to the wallet
