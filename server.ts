@@ -6,6 +6,7 @@ import crypto from "crypto";
 import dataRouter from "./backend/routes/dataRoutes.js";
 import { buyData, v1DataPurchase } from "./backend/controllers/dataController.js";
 import { supabase, serverHasServiceRoleKey, getScopedSupabaseClient } from "./src/lib/supabase.js";
+import { normalizeNigerianPhone } from "./src/lib/validation.js";
 import axios from "axios";
 
 // SECURITY: sanitize client-supplied values before interpolating them into
@@ -5589,7 +5590,7 @@ if (Object.keys(updateData).length <= 1) {
         return res.status(409).json({ error: "This phone number is already registered to another account." });
       }
 
-      const profile = await getOrCreateProfile(pgUuid, authUser.id, authUser.email);
+      const profile = await getOrCreateProfile(pgUuid, authUser.id);
       if (!profile) {
         return res.status(500).json({ error: "Could not load user profile." });
       }

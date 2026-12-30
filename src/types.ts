@@ -13,6 +13,7 @@ export interface UserProfile {
   referralCode: string;
   referredBy?: string;
   phoneNumber?: string;
+  phone_number?: string;
   transactionPin?: string;
   transaction_pin?: string;
   createdAt: string;

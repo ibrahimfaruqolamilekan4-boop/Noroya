@@ -47,7 +47,7 @@ export async function subscribeAdminToPush(userId: string): Promise<{ success: b
       userVisibleOnly: true,
     };
     if (vapidPublicKey) {
-      subOptions.applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+      subOptions.applicationServerKey = urlBase64ToUint8Array(vapidPublicKey) as BufferSource;
     }
     subscription = await registration.pushManager.subscribe(subOptions);
   }
