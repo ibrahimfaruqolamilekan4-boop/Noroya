@@ -27,6 +27,7 @@
     "node_modules",
     "dist",
     "functions",
-    "scripts"
+    "scripts",
+    "supabase"
   ]
 }

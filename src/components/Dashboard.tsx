@@ -885,7 +885,10 @@ function DashboardOverview({
       const result = await executeWalletTransfer({
         recipientId: transferRecipient.id,
         amount: amt,
+        transferKey: crypto.randomUUID(),
         note: transferNote,
+        // TODO: add a PIN input to the transfer confirm modal so users can authorize transfers
+        pin: '',
       });
       if (result.status === 'success') {
         toast.success(`₦${amt.toLocaleString()} sent to ${transferRecipient.full_name || 'recipient'}!`);

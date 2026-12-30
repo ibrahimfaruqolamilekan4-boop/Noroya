@@ -41,9 +41,9 @@ const NetworkBadge = ({ name, icon }: { name: string; icon: string }) => (
   </div>
 );
 
-export default function AuthPage({ onBack }: { onBack: () => void }) {
+export default function AuthPage({ onBack, initialMode = 'login' }: { onBack: () => void; initialMode?: AuthMode }) {
   const { signInWithGoogle } = useAuth();
-  const [mode, setMode] = React.useState<AuthMode | 'otp' | 'verify_email'>('login');
+  const [mode, setMode] = React.useState<AuthMode | 'otp' | 'verify_email'>(initialMode);
   const [otp, setOtp] = React.useState('');
   const [pendingVerifyEmail, setPendingVerifyEmail] = React.useState('');
   const [resendingEmail, setResendingEmail] = React.useState(false);
