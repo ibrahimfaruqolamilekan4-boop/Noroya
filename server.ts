@@ -7,6 +7,14 @@ import dataRouter from "./backend/routes/dataRoutes.js";
 import { buyData, v1DataPurchase } from "./backend/controllers/dataController.js";
 import { supabase, serverHasServiceRoleKey, getScopedSupabaseClient } from "./src/lib/supabase.js";
 import { normalizeNigerianPhone } from "./src/lib/validation.js";
+import {
+  getBenOtpConfig,
+  applyMarkup,
+  fetchBenOtpServices,
+  orderBenOtpNumber,
+  checkBenOtpStatus,
+  cancelBenOtpOrder,
+} from "./src/lib/benotp.js";
 import axios from "axios";
 
 // SECURITY: sanitize client-supplied values before interpolating them into
@@ -5556,6 +5564,269 @@ if (Object.keys(updateData).length <= 1) {
     } catch (err: any) {
       console.error("[Wallet Transactions Error]:", err.message);
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ─── Foreign Virtual Numbers (BenOTP) ───
+  app.get("/api/numbers/services", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const server = typeof req.query.server === "string" ? req.query.server : undefined;
+      const country = typeof req.query.country === "string" ? req.query.country : undefined;
+      const data = await fetchBenOtpServices({ server, country });
+      return res.json({ services: data, markupPercent: getBenOtpConfig().markupPercent });
+    } catch (err: any) {
+      console.error("[BenOTP Services Error]:", err.message);
+      return res.status(502).json({ error: err.message || "Could not load foreign number services." });
+    }
+  });
+
+  app.get("/api/numbers/orders", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const pgUuid = ensureUUID(authUser.id);
+      const { data, error } = await supabase
+        .from("virtual_number_orders")
+        .select("*")
+        .eq("user_id", pgUuid)
+        .order("created_at", { ascending: false })
+        .limit(50);
+
+      if (error) {
+        console.error("[BenOTP Orders Fetch Error]:", error.message);
+        return res.status(500).json({ error: error.message || "Failed to load orders." });
+      }
+      return res.json({ orders: data || [] });
+    } catch (err: any) {
+      console.error("[BenOTP Orders Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to load orders." });
+    }
+  });
+
+  app.post("/api/numbers/order", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const pgUuid = ensureUUID(authUser.id);
+      const cfg = getBenOtpConfig();
+      const server = String(req.body?.server || cfg.defaultServer).trim();
+      const country = String(req.body?.country || "").trim().toUpperCase();
+      const service = String(req.body?.service || "").trim().toLowerCase();
+      const requestedPrice = Number(req.body?.price ?? 0);
+
+      if (!country || !service) {
+        return res.status(400).json({ error: "Country and service are required." });
+      }
+
+      const reference = `TRX-NUM-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const chargeAmount = requestedPrice > 0 ? Math.ceil(requestedPrice) : 0;
+
+      // Atomically lock funds only when a positive charge amount is known.
+      if (chargeAmount > 0) {
+        const { data: lockOk, error: lockErr } = await supabase.rpc("deduct_balance", {
+          user_uuid: pgUuid,
+          amount: chargeAmount,
+        });
+        if (lockErr) {
+          console.error("[BenOTP Fund Lock] deduct_balance RPC error:", lockErr.message);
+          return res.status(500).json({ error: "Could not lock funds for this order. Please try again." });
+        }
+        if (!lockOk) {
+          return res.status(400).json({ error: "Insufficient wallet balance for this number." });
+        }
+      }
+
+      let providerResult;
+      try {
+        providerResult = await orderBenOtpNumber({ server, country, service });
+      } catch (providerErr: any) {
+        if (chargeAmount > 0) {
+          const { error: refundErr } = await supabase.rpc("increment_balance", {
+            user_uuid: pgUuid,
+            amount: chargeAmount,
+          });
+          if (refundErr) {
+            console.error("[BenOTP Auto-Refund] increment_balance FAILED:", refundErr.message, { pgUuid, chargeAmount, reference });
+          }
+        }
+        console.error("[BenOTP Order Provider Error]:", providerErr.message);
+        return res.status(502).json({
+          error: providerErr.message || "Provider failed to assign a number. Any deducted funds were refunded.",
+        });
+      }
+
+      const providerCost = providerResult.cost ?? 0;
+      const finalAmount = chargeAmount > 0 ? chargeAmount : (providerCost > 0 ? applyMarkup(providerCost, cfg.markupPercent) : 0);
+
+      // If we didn't lock upfront because no price was passed, lock now.
+      if (chargeAmount === 0 && finalAmount > 0) {
+        const { data: lockOk, error: lockErr } = await supabase.rpc("deduct_balance", {
+          user_uuid: pgUuid,
+          amount: finalAmount,
+        });
+        if (lockErr || !lockOk) {
+          // Best-effort cancel at provider since user couldn't pay.
+          if (providerResult.providerOrderId) {
+            cancelBenOtpOrder({ server, orderId: String(providerResult.providerOrderId) }).catch(() => {});
+          }
+          return res.status(400).json({ error: "Insufficient wallet balance for this number." });
+        }
+      }
+
+      const { data: orderRow, error: insertErr } = await supabase
+        .from("virtual_number_orders")
+        .insert({
+          user_id: pgUuid,
+          provider: "benotp",
+          provider_server: server,
+          provider_order_id: providerResult.providerOrderId ? String(providerResult.providerOrderId) : null,
+          country_code: country,
+          service_code: service,
+          service_name: service.toUpperCase(),
+          phone_number: providerResult.phoneNumber,
+          provider_cost: providerCost,
+          amount_charged: finalAmount,
+          status: "pending",
+          reference,
+          metadata: providerResult.raw || {},
+        })
+        .select("*")
+        .single();
+
+      if (insertErr) {
+        console.error("[BenOTP Order DB Insert Error]:", insertErr.message);
+        return res.status(500).json({ error: "Number assigned, but failed to save order record." });
+      }
+
+      return res.json({ order: orderRow });
+    } catch (err: any) {
+      console.error("[BenOTP Order Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to order foreign number." });
+    }
+  });
+
+  app.get("/api/numbers/order/:id", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const pgUuid = ensureUUID(authUser.id);
+      const orderId = String(req.params.id || "").trim();
+
+      const { data: order, error } = await supabase
+        .from("virtual_number_orders")
+        .select("*")
+        .eq("id", orderId)
+        .eq("user_id", pgUuid)
+        .single();
+
+      if (error || !order) {
+        return res.status(404).json({ error: "Order not found." });
+      }
+
+      if (order.status === "pending" && order.provider_order_id) {
+        try {
+          const check = await checkBenOtpStatus({
+            server: order.provider_server,
+            orderId: order.provider_order_id,
+          });
+          if (check.status !== "unknown" && (check.otpCode || check.status !== order.status)) {
+            const nextStatus = check.status === "pending" ? "pending" : check.status;
+            const { data: updated } = await supabase
+              .from("virtual_number_orders")
+              .update({
+                status: nextStatus,
+                otp_code: check.otpCode ?? order.otp_code,
+                sms_text: check.smsText ?? order.sms_text,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", order.id)
+              .eq("user_id", pgUuid)
+              .select("*")
+              .single();
+            if (updated) return res.json({ order: updated });
+          }
+        } catch (checkErr: any) {
+          console.warn("[BenOTP Status Poll Error]:", checkErr.message);
+        }
+      }
+
+      return res.json({ order });
+    } catch (err: any) {
+      console.error("[BenOTP Status Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to check order status." });
+    }
+  });
+
+  app.post("/api/numbers/order/:id/cancel", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const pgUuid = ensureUUID(authUser.id);
+      const orderId = String(req.params.id || "").trim();
+
+      const { data: order, error } = await supabase
+        .from("virtual_number_orders")
+        .select("*")
+        .eq("id", orderId)
+        .eq("user_id", pgUuid)
+        .single();
+
+      if (error || !order) {
+        return res.status(404).json({ error: "Order not found." });
+      }
+      if (order.status !== "pending" || order.refunded_at) {
+        return res.status(400).json({ error: "Order can no longer be cancelled or was already refunded." });
+      }
+
+      if (order.provider_order_id) {
+        try {
+          await cancelBenOtpOrder({
+            server: order.provider_server,
+            orderId: order.provider_order_id,
+          });
+        } catch (cancelErr: any) {
+          console.warn("[BenOTP Cancel Provider Warning]:", cancelErr.message);
+        }
+      }
+
+      // Idempotently claim refund slot before crediting wallet.
+      const nowIso = new Date().toISOString();
+      const { data: claimed, error: claimErr } = await supabase
+        .from("virtual_number_orders")
+        .update({
+          status: "refunded",
+          refunded_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", order.id)
+        .eq("user_id", pgUuid)
+        .eq("status", "pending")
+        .is("refunded_at", null)
+        .select("*")
+        .single();
+
+      if (claimErr || !claimed) {
+        return res.status(409).json({ error: "Order was already cancelled or refunded." });
+      }
+
+      const refundAmt = Number(order.amount_charged || 0);
+      if (refundAmt > 0) {
+        const { error: refundErr } = await supabase.rpc("increment_balance", {
+          user_uuid: pgUuid,
+          amount: refundAmt,
+        });
+        if (refundErr) {
+          console.error("[BenOTP Cancel Refund] increment_balance FAILED:", refundErr.message, { pgUuid, refundAmt, orderId });
+          return res.status(500).json({ error: "Order cancelled, but wallet refund failed. Please contact support." });
+        }
+      }
+
+      return res.json({ order: claimed });
+    } catch (err: any) {
+      console.error("[BenOTP Cancel Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to cancel order." });
     }
   });
 
