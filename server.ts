@@ -530,6 +530,28 @@ async function startServer() {
     return false;
   };
 
+  const isPhoneBannedInDb = async (phone?: string | null): Promise<boolean> => {
+    const digits = String(phone || "").replace(/[^0-9]/g, "");
+    if (!digits) return false;
+    const localFmt = digits.startsWith("234") && digits.length === 13 ? `0${digits.slice(3)}` : digits;
+    const intlFmt = digits.startsWith("0") && digits.length === 11 ? `234${digits.slice(1)}` : digits;
+    try {
+      const { data: rows, error } = await supabase
+        .from("banned_phones")
+        .select("phone_number")
+        .limit(500);
+      if (error || !Array.isArray(rows)) return false;
+      for (const row of rows) {
+        const bDigits = String(row?.phone_number || "").replace(/[^0-9]/g, "");
+        if (!bDigits) continue;
+        if (bDigits === digits || bDigits === localFmt || bDigits === intlFmt) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  };
+
   const checkUserEligibility = async (authUser: any): Promise<{ allowed: boolean; status: number; reason?: string; code?: string }> => {
     const email = String(authUser?.email || "").toLowerCase().trim();
     if (!email) {
@@ -565,10 +587,18 @@ async function startServer() {
       try {
         const { data: prof } = await supabase
           .from("profiles")
-          .select("role, user_role")
+          .select("role, user_role, phone_number")
           .eq("id", ensureUUID(authUser.id))
           .maybeSingle();
         if (String(prof?.role || "").toLowerCase() === "banned" || String(prof?.user_role || "").toLowerCase() === "banned") {
+          return {
+            allowed: false,
+            status: 403,
+            code: "banned",
+            reason: "This account has been permanently banned for violating platform policies.",
+          };
+        }
+        if (prof?.phone_number && await isPhoneBannedInDb(prof.phone_number)) {
           return {
             allowed: false,
             status: 403,
@@ -2510,8 +2540,10 @@ if (Object.keys(updateData).length <= 1) {
       }
 
       if (service.service_type === 'exam_pin') {
-        const qty = Number(quantity) || 1;
-        if (qty <= 0) return res.status(400).json({ error: "Quantity must be at least 1." });
+        const qty = Number(quantity ?? 1);
+        if (!Number.isFinite(qty) || !Number.isInteger(qty) || qty < 1) {
+          return res.status(400).json({ error: "Quantity must be a whole number of at least 1." });
+        }
         finalPrice = finalPrice * qty;
       }
 
@@ -4110,11 +4142,15 @@ if (Object.keys(updateData).length <= 1) {
       let finalPrice = Number(service?.selling_price || 0);
 
       if (reqType === 'airtime') {
+        const airtimeAmt = Number(amount);
+        if (!Number.isFinite(airtimeAmt) || airtimeAmt < 50) {
+          return res.status(400).json({ error: 'Airtime purchase minimum is ₦50.' });
+        }
         let sellingPercent = Number(service.selling_price || 100);
         if (sellingPercent <= 1 && sellingPercent > 0) {
           sellingPercent = sellingPercent * 100;
         }
-        finalPrice = Number(amount) * (sellingPercent / 100);
+        finalPrice = airtimeAmt * (sellingPercent / 100);
       } else if (reqType === 'electricity') {
         finalPrice = Number(amount);
         if (!Number.isFinite(finalPrice) || finalPrice < 1000) {
@@ -4753,6 +4789,8 @@ if (Object.keys(updateData).length <= 1) {
 
   // 1. Create a Bachs.io Checkout Session (POST /v1/checkout-sessions)
   app.post(["/api/payments/bachs/checkout", "/api/v1/payments/bachs/checkout"], async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
     try {
       const secretKey = await resolveBachsSecretKey();
       if (!secretKey) {
@@ -4761,13 +4799,14 @@ if (Object.keys(updateData).length <= 1) {
         });
       }
 
-      const { amount, email, name, phone, userId, redirectUrl } = req.body || {};
+      const { amount, name, phone, redirectUrl } = req.body || {};
       const numericAmount = Number(amount);
       if (!numericAmount || isNaN(numericAmount) || numericAmount < 100) {
         return res.status(400).json({ error: "Minimum wallet funding amount on Bachs.io is ₦100.00." });
       }
 
-      const customerEmail = String(email || "").toLowerCase().trim();
+      const customerEmail = String(authUser.email || "").toLowerCase().trim();
+      const userId = String(authUser.id || "").trim();
       if (!customerEmail || !customerEmail.includes("@")) {
         return res.status(400).json({ error: "A valid customer email address is required." });
       }
@@ -5043,7 +5082,9 @@ if (Object.keys(updateData).length <= 1) {
   });
 
   // 3. Bachs.io NGN Virtual Account Endpoints (GET & POST /v1/virtual-accounts)
-  app.get("/api/payments/bachs/virtual-account", async (_req, res) => {
+  app.get("/api/payments/bachs/virtual-account", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
     try {
       const secretKey = await resolveBachsSecretKey();
       if (!secretKey) {
@@ -5102,7 +5143,9 @@ if (Object.keys(updateData).length <= 1) {
     }
   });
 
-  app.post("/api/payments/bachs/virtual-account", async (_req, res) => {
+  app.post("/api/payments/bachs/virtual-account", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
     try {
       const secretKey = await resolveBachsSecretKey();
       if (!secretKey) {
@@ -5943,6 +5986,9 @@ if (Object.keys(updateData).length <= 1) {
       const normalized = normalizeNigerianPhone(rawPhone);
       if (!/^234[789][01]\d{8}$/.test(normalized)) {
         return res.status(400).json({ error: "Please enter a valid 11-digit Nigerian phone number." });
+      }
+      if (await isPhoneBannedInDb(normalized)) {
+        return res.status(403).json({ error: "This phone number is permanently banned from Noroya." });
       }
 
       const pgUuid = ensureUUID(authUser.id);
