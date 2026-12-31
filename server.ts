@@ -5568,6 +5568,96 @@ if (Object.keys(updateData).length <= 1) {
   });
 
   // ─── Foreign Virtual Numbers (BenOTP) ───
+  // Public (authenticated) active prices configured by Admin Control
+  app.get("/api/numbers/prices", async (req, res) => {
+    const authUser = await requireUser(req, res);
+    if (!authUser) return;
+    try {
+      const { data, error } = await supabase
+        .from("foreign_number_prices")
+        .select("*")
+        .eq("is_active", true)
+        .order("country_name", { ascending: true })
+        .order("service_name", { ascending: true });
+      if (error) {
+        console.error("[Foreign Number Prices Error]:", error.message);
+        return res.status(500).json({ error: error.message || "Failed to load foreign number prices." });
+      }
+      return res.json({ prices: data || [] });
+    } catch (err: any) {
+      console.error("[Foreign Number Prices Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to load foreign number prices." });
+    }
+  });
+
+  // Admin: list all foreign number price entries (active + hidden)
+  app.get("/api/admin/numbers/prices", async (req, res) => {
+    if (!await requireAdmin(req, res)) return;
+    try {
+      const { data, error } = await supabase
+        .from("foreign_number_prices")
+        .select("*")
+        .order("country_name", { ascending: true })
+        .order("service_name", { ascending: true });
+      if (error) {
+        console.error("[Admin Foreign Number Prices Fetch Error]:", error.message);
+        return res.status(500).json({ error: error.message || "Failed to load prices." });
+      }
+      return res.json({ prices: data || [] });
+    } catch (err: any) {
+      console.error("[Admin Foreign Number Prices Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to load prices." });
+    }
+  });
+
+  // Admin: create or update a foreign number price entry
+  app.put("/api/admin/numbers/prices", async (req, res) => {
+    if (!await requireAdmin(req, res)) return;
+    try {
+      const countryCode = String(req.body?.country_code || "").trim().toUpperCase();
+      const countryName = String(req.body?.country_name || countryCode).trim();
+      const serviceCode = String(req.body?.service_code || "").trim().toLowerCase();
+      const serviceName = String(req.body?.service_name || serviceCode.toUpperCase()).trim();
+      const providerServer = String(req.body?.provider_server || getBenOtpConfig().defaultServer).trim();
+      const price = Number(req.body?.price);
+      const isActive = req.body?.is_active !== false;
+
+      if (!countryCode || !serviceCode) {
+        return res.status(400).json({ error: "country_code and service_code are required." });
+      }
+      if (!Number.isFinite(price) || price < 0) {
+        return res.status(400).json({ error: "Please enter a valid non-negative price." });
+      }
+
+      const { data, error } = await supabase
+        .from("foreign_number_prices")
+        .upsert(
+          {
+            country_code: countryCode,
+            country_name: countryName,
+            service_code: serviceCode,
+            service_name: serviceName,
+            provider_server: providerServer,
+            price: Math.ceil(price),
+            is_active: isActive,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "country_code,service_code" }
+        )
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error("[Admin Foreign Number Prices Save Error]:", error.message);
+        return res.status(500).json({ error: error.message || "Failed to save price." });
+      }
+      return res.json({ item: data });
+    } catch (err: any) {
+      console.error("[Admin Foreign Number Prices Save Error]:", err.message);
+      return res.status(500).json({ error: err.message || "Failed to save price." });
+    }
+  });
+
   app.get("/api/numbers/services", async (req, res) => {
     const authUser = await requireUser(req, res);
     if (!authUser) return;
@@ -5611,17 +5701,29 @@ if (Object.keys(updateData).length <= 1) {
     try {
       const pgUuid = ensureUUID(authUser.id);
       const cfg = getBenOtpConfig();
-      const server = String(req.body?.server || cfg.defaultServer).trim();
       const country = String(req.body?.country || "").trim().toUpperCase();
       const service = String(req.body?.service || "").trim().toLowerCase();
-      const requestedPrice = Number(req.body?.price ?? 0);
 
       if (!country || !service) {
         return res.status(400).json({ error: "Country and service are required." });
       }
 
+      // Look up authoritative admin-configured price from DB (never trust client price).
+      const { data: priceRow } = await supabase
+        .from("foreign_number_prices")
+        .select("price, provider_server, service_name, is_active")
+        .eq("country_code", country)
+        .eq("service_code", service)
+        .maybeSingle();
+
+      if (priceRow && priceRow.is_active === false) {
+        return res.status(400).json({ error: "This number option is currently unavailable." });
+      }
+
+      const server = String(priceRow?.provider_server || req.body?.server || cfg.defaultServer).trim();
+      const serviceDisplayName = priceRow?.service_name || service.toUpperCase();
       const reference = `TRX-NUM-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-      const chargeAmount = requestedPrice > 0 ? Math.ceil(requestedPrice) : 0;
+      const chargeAmount = priceRow?.price && Number(priceRow.price) > 0 ? Math.ceil(Number(priceRow.price)) : 0;
 
       // Atomically lock funds only when a positive charge amount is known.
       if (chargeAmount > 0) {
@@ -5660,20 +5762,21 @@ if (Object.keys(updateData).length <= 1) {
       const providerCost = providerResult.cost ?? 0;
       const finalAmount = chargeAmount > 0 ? chargeAmount : (providerCost > 0 ? applyMarkup(providerCost, cfg.markupPercent) : 0);
 
-      // If we didn't lock upfront because no price was passed, lock now.
+      // If we didn't lock upfront because no price was configured yet, lock now.
       if (chargeAmount === 0 && finalAmount > 0) {
         const { data: lockOk, error: lockErr } = await supabase.rpc("deduct_balance", {
           user_uuid: pgUuid,
           amount: finalAmount,
         });
         if (lockErr || !lockOk) {
-          // Best-effort cancel at provider since user couldn't pay.
           if (providerResult.providerOrderId) {
             cancelBenOtpOrder({ server, orderId: String(providerResult.providerOrderId) }).catch(() => {});
           }
           return res.status(400).json({ error: "Insufficient wallet balance for this number." });
         }
       }
+
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
       const { data: orderRow, error: insertErr } = await supabase
         .from("virtual_number_orders")
@@ -5684,11 +5787,12 @@ if (Object.keys(updateData).length <= 1) {
           provider_order_id: providerResult.providerOrderId ? String(providerResult.providerOrderId) : null,
           country_code: country,
           service_code: service,
-          service_name: service.toUpperCase(),
+          service_name: serviceDisplayName,
           phone_number: providerResult.phoneNumber,
           provider_cost: providerCost,
           amount_charged: finalAmount,
           status: "pending",
+          expires_at: expiresAt,
           reference,
           metadata: providerResult.raw || {},
         })
