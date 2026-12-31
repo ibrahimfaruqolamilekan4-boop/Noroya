@@ -58,6 +58,7 @@ import {
 } from 'firebase/firestore';
 import { toast } from 'react-hot-toast';
 import AdminPricingManager from './AdminPricingManager';
+import AdminForeignNumbersPricing from './AdminForeignNumbersPricing';
 import type { UserProfile, Transaction, ServicePlan, NetworkType } from '../types';
 
 // Pure deterministic UUID mapper to prevent PostgreSQL id column type conflicts (UUID vs text)
@@ -136,7 +137,7 @@ export default function AdminPanelSection() {
   const [isUpdatingService, setIsUpdatingService] = React.useState<string | null>(null);
 
   // Plans list filtering state
-  const [adminSubTab, setAdminSubTab] = React.useState<'service-plans' | 'opay-receipts' | 'pricing-manager' | 'dashboard' | 'transactions' | 'user-mgmt' | 'provider-status' | 'esim-messages'>(isEsimAdmin ? 'esim-messages' : isAccountantAdmin ? 'transactions' : 'dashboard');
+  const [adminSubTab, setAdminSubTab] = React.useState<'service-plans' | 'opay-receipts' | 'pricing-manager' | 'foreign-numbers-pricing' | 'dashboard' | 'transactions' | 'user-mgmt' | 'provider-status' | 'esim-messages'>(isEsimAdmin ? 'esim-messages' : isAccountantAdmin ? 'transactions' : 'dashboard');
 
   // Add Service Form State
   const [newServiceType, setNewServiceType] = React.useState<'data' | 'airtime' | 'cable' | 'electricity' | 'exam_pin'>('data');
@@ -1064,6 +1065,16 @@ export default function AdminPanelSection() {
               }`}
             >
               💰 Pricing Manager
+            </button>
+            <button
+              onClick={() => setAdminSubTab('foreign-numbers-pricing')}
+              className={`px-4 py-2 text-sm font-semibold rounded-xl transition cursor-pointer ${
+                adminSubTab === 'foreign-numbers-pricing'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+              }`}
+            >
+              🌍 Foreign Numbers Pricing
             </button>
             <button
               onClick={() => setAdminSubTab('dashboard')}
@@ -2267,6 +2278,12 @@ export default function AdminPanelSection() {
       {!isRestrictedAdmin && adminSubTab === 'pricing-manager' && (
         <div className="p-4 sm:p-6">
           <AdminPricingManager />
+        </div>
+      )}
+
+      {!isRestrictedAdmin && adminSubTab === 'foreign-numbers-pricing' && (
+        <div className="p-4 sm:p-6 bg-slate-900/95 rounded-2xl">
+          <AdminForeignNumbersPricing />
         </div>
       )}
 
