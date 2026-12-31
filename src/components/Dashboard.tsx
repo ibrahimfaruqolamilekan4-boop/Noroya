@@ -70,6 +70,7 @@ const AdminPanelSection = React.lazy(() => import('./AdminPanelSection'));
 const ElectricitySection = React.lazy(() => import('./ElectricitySection'));
 const BettingSection = React.lazy(() => import('./BettingSection'));
 const CableTvSection = React.lazy(() => import('./CableTvSection'));
+const ForeignNumbersSection = React.lazy(() => import('./ForeignNumbersSection'));
 const ResellerPortal = React.lazy(() => import('./ResellerPortal'));
 const TransactionHistory = React.lazy(() => import('./TransactionHistory'));
 const MarketplaceHome = React.lazy(() =>
@@ -192,6 +193,7 @@ export default function Dashboard({ user, onLogout }: { user: UserProfile; onLog
     { id: 'electricity', label: 'Electricity', icon: <Zap size={18} /> },
     { id: 'cable', label: 'Cable TV', icon: <Tv size={18} /> },
     { id: 'betting', label: 'Fund Betting', icon: <Trophy size={18} /> },
+    { id: 'foreign-numbers', label: 'Foreign Numbers', icon: <Phone size={18} /> },
     { id: 'bills', label: 'Pay Bills', icon: <CreditCard size={18} /> },
     { id: 'history', label: 'Transactions', icon: <History size={18} /> },
     { id: 'reseller', label: 'Reseller Portal', icon: <Briefcase size={18} /> },
@@ -235,6 +237,7 @@ export default function Dashboard({ user, onLogout }: { user: UserProfile; onLog
     electricity: { title: 'Pay electricity', sub: 'Prepaid and postpaid tokens.' },
     cable: { title: 'Renew cable TV', sub: 'DStv, GOtv, StarTimes and more.' },
     betting: { title: 'Fund betting', sub: 'Quick wallet top-up for all platforms.' },
+    'foreign-numbers': { title: 'Foreign numbers', sub: 'Global virtual numbers for instant OTP verification.' },
     bills: { title: 'Pay a bill', sub: 'More services in one place.' },
     history: { title: 'View history', sub: 'Receipts & status.' },
     reseller: { title: 'Reseller portal', sub: 'Wholesale pricing for resellers.' },
@@ -496,6 +499,7 @@ export default function Dashboard({ user, onLogout }: { user: UserProfile; onLog
             {activeTab === 'electricity' && <ElectricitySection />}
             {activeTab === 'cable' && <CableTvSection />}
             {activeTab === 'betting' && <BettingSection />}
+            {activeTab === 'foreign-numbers' && <ForeignNumbersSection />}
             {activeTab === 'reseller' && <ResellerPortal />}
             {activeTab === 'bills' && <PayBillsSection defaultServiceId={defaultBillService} />}
             {activeTab === 'history' && <TransactionHistory user={user} onSelectTx={setSelectedReceiptTx} />}
